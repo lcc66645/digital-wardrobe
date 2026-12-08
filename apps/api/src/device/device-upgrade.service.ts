@@ -23,7 +23,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { parseArray } from '../common/utils/json-field.util';
 import { ReportUpgradeProgressDto } from './dto/report-upgrade-progress.dto';
 import { StartUpgradeDto } from './dto/start-upgrade.dto';
-import { compareVersion } from './utils/version.util';
+import { compareVersion, isValidVersion } from './utils/version.util';
 
 /** 升级任务默认超时阈值（分钟）：超过该时长未收到设备上报即判定失败并回收 */
 const DEFAULT_UPGRADE_TIMEOUT_MINUTES = 30;
@@ -183,6 +183,17 @@ export class DeviceUpgradeService {
     const isSuccess = dto.status === DeviceUpgradeStatus.SUCCESS;
     const isFailed = dto.status === DeviceUpgradeStatus.FAILED;
     const isTerminal = isSuccess || isFailed;
+    // 升级成功时设备上报的固件版本必须与升级目标一致（按语义化版本比较，容忍 v 前缀与预发布后缀），
+    // 否则会把任意版本写回设备当前版本，污染后续升级判定
+    if (
+      isSuccess &&
+      dto.firmwareVersion !== undefined &&
+      compareVersion(dto.firmwareVersion, task.toVersion) !== 0
+    ) {
+      throw new BadRequestException(
+        `上报的固件版本 ${dto.firmwareVersion} 与升级目标 ${task.toVersion} 不一致`,
+      );
+    }
     // 进度：成功固定 100，失败沿用上报值或保留原值，其余取上报值
     const progress = isSuccess ? 100 : (dto.progress ?? task.progress);
     const now = new Date();
@@ -312,7 +323,8 @@ export class DeviceUpgradeService {
 
   /**
    * 查找可升级的已发布版本
-   * 设备固件版本为空（从未上报）时视为可升级到最新发布版
+   * 设备固件版本为空（从未上报）或版本号无法解析（历史脏数据）时，均视为可升级到最新发布版，
+   * 避免脏版本号把设备永久锁在「无可升级版本」
    */
   private async findUpgradableRelease(
     device: Device,
@@ -323,8 +335,13 @@ export class DeviceUpgradeService {
     });
     if (releases.length === 0) return null;
 
-    // 设备未上报过版本：直接给出最新发布版
-    if (!device.firmwareVersion) return releases[0];
+    // 设备未上报过版本，或历史版本号无法解析：直接给出最新发布版
+    if (
+      !device.firmwareVersion ||
+      !isValidVersion(device.firmwareVersion)
+    ) {
+      return releases[0];
+    }
 
     // 已发布版本中高于当前固件的最高版本
     const newer = releases.filter(

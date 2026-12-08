@@ -12,6 +12,7 @@ import type {
 import {
   DeviceOnlineStatus as OnlineStatus,
   DeviceUpgradeStatus,
+  UPGRADE_IN_PROGRESS_STATUSES,
 } from '@dw/shared';
 import type { Device } from '@prisma/client';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -21,6 +22,9 @@ import { ReportDeviceDto } from './dto/report-device.dto';
 
 /** 设备端凭证字节数：32 字节随机数，hex 编码后为 64 字符 */
 const DEVICE_TOKEN_BYTES = 32;
+
+/** 解绑时终止进行中升级任务的原因，同时写入任务与设备状态，便于排查 */
+export const DEVICE_RELEASE_REASON = '设备已解绑，升级任务已自动终止';
 
 @Injectable()
 export class DeviceService {
@@ -62,19 +66,66 @@ export class DeviceService {
         userId,
         onlineStatus: OnlineStatus.ONLINE,
         lastOnlineAt: new Date(),
+        // 空闲设备可能残留历史凭证（老数据或异常解绑路径），新属主绑定时必须作废，
+        // 由新属主重新签发，避免上一任持有者的凭证继续可用
+        deviceToken: null,
+        deviceTokenIssuedAt: null,
       },
     });
     return this.toVo(bound);
   }
 
-  /** 解绑设备：仅能解绑自己名下设备，解绑后 userId 置空、状态置为离线 */
+  /** 解绑设备：仅能解绑自己名下设备 */
   async unbind(userId: string, id: string): Promise<DeviceVo> {
     const device = await this.requireOwned(userId, id);
-    const updated = await this.prisma.device.update({
-      where: { id: device.id },
-      data: { userId: null, onlineStatus: OnlineStatus.OFFLINE },
-    });
-    return this.toVo(updated);
+    return this.toVo(await this.releaseDevice(device));
+  }
+
+  /**
+   * 解绑收尾（用户解绑与管理端强制解绑共用）
+   *
+   * 除置空 userId、置为离线外，还必须做两件事，否则会留下安全与状态隐患：
+   * 1. 清空设备凭证：凭证长期有效且不随绑定关系失效，若保留，设备转手或丢失后
+   *    旧持有者仍可凭 X-Device-SN + X-Device-Token 上报状态、拉取固件包地址、
+   *    改写升级进度，直接污染新属主的设备数据。
+   * 2. 终止进行中的升级任务：否则任务永久停留在未结束状态，新属主绑定后
+   *    发起升级会一直 409，只能等超时回收（默认 30 分钟）。
+   */
+  async releaseDevice(device: Device): Promise<Device> {
+    const now = new Date();
+    const inProgress = UPGRADE_IN_PROGRESS_STATUSES.includes(
+      device.upgradeStatus as DeviceUpgradeStatus,
+    );
+
+    const [updated] = await this.prisma.$transaction([
+      this.prisma.device.update({
+        where: { id: device.id },
+        data: {
+          userId: null,
+          onlineStatus: OnlineStatus.OFFLINE,
+          deviceToken: null,
+          deviceTokenIssuedAt: null,
+          // 仅在进行中时改写升级状态，保留 SUCCESS/FAILED 等历史结果供排查
+          ...(inProgress
+            ? {
+                upgradeStatus: DeviceUpgradeStatus.FAILED,
+                upgradeError: DEVICE_RELEASE_REASON,
+                upgradeUpdatedAt: now,
+              }
+            : {}),
+        },
+      }),
+      this.prisma.deviceUpgradeTask.updateMany({
+        where: { deviceId: device.id, finishedAt: null },
+        data: {
+          status: DeviceUpgradeStatus.FAILED,
+          errorMessage: DEVICE_RELEASE_REASON,
+          finishedAt: now,
+        },
+      }),
+    ]);
+
+    return updated;
   }
 
   /** 当前用户绑定的全部设备，按最后在线时间倒序 */
@@ -152,12 +203,13 @@ export class DeviceService {
    * 校验设备端凭证（SN + token）
    * 校验失败统一返回 401，不区分「SN 不存在」与「凭证不匹配」，避免枚举设备 SN。
    * 使用 timingSafeEqual 做定长比较，避免按字节比较带来的时序侧信道。
+   * 未绑定设备一律拒绝：即使库中残留历史凭证（老数据），也不允许无主设备上报。
    */
   async verifyDeviceCredentials(sn: string, token: string): Promise<Device> {
     const device = await this.prisma.device.findUnique({
       where: { sn: sn.trim() },
     });
-    if (!device || !device.deviceToken) {
+    if (!device || !device.deviceToken || device.userId === null) {
       throw new UnauthorizedException('设备凭证无效');
     }
 
