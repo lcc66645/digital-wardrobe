@@ -275,3 +275,142 @@ Figma 原型有「㉙ OTA升级」画板（节点 `2:203`），实际读取画�
 2. 为 `isUpgradeTransitionAllowed` 与 `compareVersion` 补单元测试，引入最小测试框架
 3. 评估固件包上传与对象存储接入方案
 4. 待原型任务在本地环境补齐配对页字段核对后，对齐 `POST devices/bind` 入参
+
+---
+
+## 第 3 轮 · 2026-12-08 14:40
+
+### 运行环境
+
+云主机 `vm`（Linux，Node v22.23.4）完成开发与全部验证。云主机无 GitHub git 凭据，
+本地电脑 LICC-BG-N1 本轮离线，因此通过 GitHub 连接器 `push_files` 分 4 次提交推送
+（入参校验与单测、设备服务与升级服务、管理端解绑、本轮日志），推完后 fetch 回本地逐字节比对。
+
+### 本轮问题
+
+1. **解绑不清空设备凭证，进行中的升级任务会悬挂**（承接第 2 轮下轮计划第 1 条）
+   `unbind` 只置 `userId = null` 与离线，`deviceToken` 原样保留。凭证长期有效且不随绑定关系失效，
+   设备转手或丢失后，旧持有者仍可凭 `X-Device-SN + X-Device-Token` 上报状态、拉取固件包地址、
+   改写升级进度。同时未结束的升级任务会一直悬挂，新属主绑定后发起升级恒为 409，只能等超时回收。
+   管理端 `DELETE admin/devices/:id/binding` 存在同一缺口。
+2. **固件版本号入参无格式校验，脏版本号会永久锁死升级**
+   `ReportDeviceDto.firmwareVersion` 与 `ReportUpgradeProgressDto.firmwareVersion` 只有长度校验。
+   版本号无法解析时 `compareVersion` 恒返回 0，设备会被判定为「无可升级版本」且无法自愈；
+   成功态还可把与升级目标无关的版本写回设备当前版本。管理端创建固件包时已用 `isValidVersion` 拦截，
+   设备上报侧却漏了，同一套规则只覆盖了一半入口。
+3. **无自动化单元测试**（承接第 2 轮下轮计划第 2 条）
+   仓库无测试框架，状态机与版本比较等纯函数只能靠手工实测。
+
+### 已修正
+
+**问题 1：解绑收尾统一（`device.service.ts`、`admin.service.ts`）**
+
+- 新增 `DeviceService.releaseDevice(device)`，用户解绑与管理端强制解绑共用：
+  - 同一事务内清空 `deviceToken` / `deviceTokenIssuedAt`、置 `userId = null`、置离线；
+  - 若设备处于 `PENDING / DOWNLOADING / INSTALLING`，升级状态置 `FAILED` 并写入原因
+    `设备已解绑，升级任务已自动终止`；
+  - 未结束的升级任务统一置 `FAILED` 并写 `finishedAt`。
+- `bind` 绑定空闲设备时作废可能残留的历史凭证，由新属主重新签发。
+- `verifyDeviceCredentials` 增加「未绑定设备一律 401」判定，覆盖老数据里无主但仍带凭证的设备。
+- `AdminService.unbindDevice` 改为调用 `releaseDevice` 后回查，注入 `DeviceService`
+  （`AdminModule` 原本已引入 `DeviceModule`，无需改模块依赖）。
+- `DELETE devices/:id` 的 Swagger 摘要同步更新。
+
+**问题 2：版本号与 SN 入参校验**
+
+- 新增 `device/validators/is-firmware-version.ts`：基于 `class-validator` 的 `registerDecorator`，
+  复用 `version.util.isValidVersion`，与升级判定共用同一套解析规则。
+- `ReportDeviceDto.firmwareVersion`、`ReportUpgradeProgressDto.firmwareVersion` 增加 `@IsFirmwareVersion()`。
+- `device-upgrade.service.ts`：升级成功时上报的固件版本必须与任务目标版本一致
+  （按 `compareVersion` 比较，容忍 `v` 前缀与预发布后缀），不一致返回 400。
+- `findUpgradableRelease`：设备版本为空**或无法解析**时均给出最新发布版，历史脏版本号不再锁死升级。
+- `BindDeviceDto.sn` 增加字符集校验（字母/数字/连字符/下划线，且以字母或数字开头），
+  首尾空格由 `@Transform` 在校验前去除，保持既有「服务端去首尾空格」契约不变。
+
+**问题 3：最小测试框架**
+
+- 使用 Node 内置 `node:test` + `node:assert/strict`，配合已有 `ts-node`，**未引入任何新依赖**。
+- 新增 3 个测试文件（均位于 `src/` 下，随 `tsc --noEmit` 一并类型检查）：
+  - `device/utils/version.util.spec.ts`：`isValidVersion` / `compareVersion` 边界与语义；
+  - `device/upgrade-state-machine.spec.ts`：升级状态机 6×6 全矩阵、终态不可上报、刷写不可回退、状态集合断言；
+  - `device/dto/device-dto.spec.ts`：用 `plainToInstance` + `validate` 复现运行时 ValidationPipe 参数，
+    覆盖版本号、电量边界、SN 字符集、失败态必填原因、未声明字段拒绝。
+- `apps/api/package.json` 新增 `test` 脚本（三个文件顺序执行，任一失败即非零退出）。
+
+### 修改文件
+
+| 文件 | 变更 |
+|---|---|
+| `apps/api/src/device/device.service.ts` | 解绑收尾、绑定作废残留凭证、未绑定设备拒绝鉴权 |
+| `apps/api/src/admin/admin.service.ts` | 强制解绑改用 `releaseDevice`，注入 `DeviceService` |
+| `apps/api/src/device/device-upgrade.service.ts` | 成功态版本一致性校验、脏版本号兜底 |
+| `apps/api/src/device/device.controller.ts` | 解绑接口摘要 |
+| `apps/api/src/device/dto/bind-device.dto.ts` | SN 字符集校验 + 去空格 |
+| `apps/api/src/device/dto/report-device.dto.ts` | 固件版本格式校验 |
+| `apps/api/src/device/dto/report-upgrade-progress.dto.ts` | 固件版本格式校验 |
+| `apps/api/src/device/validators/is-firmware-version.ts` | 新增 |
+| `apps/api/src/device/utils/version.util.spec.ts` | 新增 |
+| `apps/api/src/device/upgrade-state-machine.spec.ts` | 新增 |
+| `apps/api/src/device/dto/device-dto.spec.ts` | 新增 |
+| `apps/api/package.json` | 新增 `test` 脚本 |
+
+### 验证结果
+
+**编译与类型检查**
+
+| 项 | 结果 |
+|---|---|
+| `npm run build --workspace @dw/shared` | 通过 |
+| `npm run prisma:generate --workspace @dw/api` | 通过 |
+| `npm run typecheck --workspace @dw/api` | 通过，退出码 0 |
+| `npm run build --workspace @dw/api` | 通过，`dist/src/main.js` 产出 |
+
+**单元测试（`npm run test --workspace @dw/api`）**
+
+| 文件 | 用例 | 通过 | 失败 |
+|---|---|---|---|
+| `version.util.spec.ts` | 5 | 5 | 0 |
+| `upgrade-state-machine.spec.ts` | 6 | 6 | 0 |
+| `device-dto.spec.ts` | 11 | 11 | 0 |
+| 合计 | 22 | 22 | 0 |
+
+**运行时端到端实测（51 项断言，全部通过）**
+
+临时库 `/tmp/dw-verify/round3.db` 执行 `prisma migrate deploy`（5 个迁移全部应用）与 `npm run seed`，
+以 `PORT=3999`、`UPGRADE_TIMEOUT_MINUTES=30` 启动服务后用真实 HTTP 请求验证。仓库既有 `dev.db` 未触碰。
+
+| 分组 | 场景 | 结果 |
+|---|---|---|
+| 凭证不外泄 | 绑定响应、解绑响应均不含 `deviceToken` | 通过 |
+| 版本入参校验 | `abc`、`1.2.3.4` 被拒 400；`1.3.0` 写入成功 | 通过 |
+| 回归 | 电量 101 仍被拒 400 | 通过 |
+| 升级链路 | 检查升级得 1.4.2、发起升级、下载中 60%、重复发起 409 | 通过 |
+| 成功态一致性 | 上报 `1.2.0`（与目标不符）400、`latest`（格式非法）400、`1.4.2` 通过并写回 | 通过 |
+| 解绑 | 置离线、升级置 FAILED、原因含「解绑」、响应不含凭证 | 通过 |
+| 解绑后旧凭证 | 上报 401、查升级 401、报进度 401 | 通过 |
+| 解绑后重绑 | 用户 B 绑定成功、历史任务均已结束、重新发起升级 201（不再 409） | 通过 |
+| 凭证轮换 | 旧凭证 401、新凭证上报成功 | 通过 |
+| 管理端解绑 | 强制解绑成功、`userId` 置空、凭证失效 401 | 通过 |
+| 残留凭证 | 未绑定设备持残留凭证 401；重新绑定后残留凭证 401；重新签发后上报成功 | 通过 |
+| 脏版本号 | 库内版本置 `unknown-build` 后仍判定可升级并给出 1.4.2 | 通过 |
+| SN 校验 | 含空格被拒 400；首尾空格通过且已去除 | 通过 |
+
+### 未完成项
+
+- **管理端接口无角色校验（本轮新发现，未修）**：`AdminController` 仅挂 `JwtAuthGuard`，
+  任意登录用户都可调用 `/admin/*`，包括强制解绑他人设备、发布固件、审核穿搭。
+  本轮为控制范围未改动，需先确认管理端鉴权设计（角色字段或管理员名单），列为下轮最高优先级。
+- **设备凭证仍无过期与吊销机制**：解绑与重绑已能作废凭证，但凭证本身长期有效，
+  缺少独立吊销入口与有效期字段。
+- **单测仅覆盖纯函数与 DTO**：`releaseDevice` 事务、状态流转等 service 层逻辑仍依赖运行时端到端实测。
+- **超时回收仍为惰性触发**：无人访问升级接口时超时任务不会被清理。
+- **固件包实际下发未做**：仍只存 `fileUrl`。
+- **SN 字符集收紧的兼容性**：若真实硬件 SN 含点号等字符，需按实际编码放宽 `SN_PATTERN`。
+- **设备数据同步接口仍缺**：原型中无对应界面，本轮未臆造接口与数据模型。
+
+### 下轮计划
+
+1. 为管理端补角色校验，并补越权用例（普通用户访问 `/admin/*` 应 403）
+2. 设备凭证增加有效期与吊销入口，鉴权时判定过期
+3. 为 service 层补单测（解绑事务、升级状态流转、版本兜底）
+4. 评估超时回收改为定时任务
