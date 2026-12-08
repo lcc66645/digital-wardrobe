@@ -9,6 +9,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { IsFirmwareVersion } from '../validators/is-firmware-version';
 
 /** 设备状态上报入参：全部可选，仅更新传入字段；上报即刷新最后在线时间 */
 export class ReportDeviceDto {
@@ -19,10 +20,12 @@ export class ReportDeviceDto {
   @Max(100, { message: '电量不能大于 100' })
   battery?: number;
 
-  @ApiPropertyOptional({ description: '固件版本号', example: '1.2.0' })
+  @ApiPropertyOptional({ description: '固件版本号（语义化版本）', example: '1.2.0' })
   @IsOptional()
   @IsString()
   @MaxLength(30, { message: '固件版本号最多 30 个字符' })
+  // 格式非法会写入脏版本号，导致后续升级判定恒为「无可升级版本」，必须入参层拦截
+  @IsFirmwareVersion()
   firmwareVersion?: string;
 
   @ApiPropertyOptional({

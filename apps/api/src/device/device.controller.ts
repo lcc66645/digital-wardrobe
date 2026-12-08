@@ -71,7 +71,9 @@ export class DeviceController {
   }
 
   @Delete('devices/:id')
-  @ApiOperation({ summary: '解绑设备（userId 置空、置为离线）' })
+  @ApiOperation({
+    summary: '解绑设备（userId 置空、置为离线、清空设备凭证并终止进行中的升级）',
+  })
   unbind(
     @CurrentUser() current: RequestUser,
     @Param('id') id: string,

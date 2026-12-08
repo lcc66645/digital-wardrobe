@@ -10,6 +10,7 @@ import {
   Min,
   ValidateIf,
 } from 'class-validator';
+import { IsFirmwareVersion } from '../validators/is-firmware-version';
 
 /**
  * 设备升级进度上报入参（PATCH devices/:id/upgrade/progress）
@@ -32,12 +33,14 @@ export class ReportUpgradeProgressDto {
   progress?: number;
 
   @ApiPropertyOptional({
-    description: '升级成功后设备实际运行的固件版本号',
+    description: '升级成功后设备实际运行的固件版本号（须与升级目标版本一致）',
     example: '1.3.0',
   })
   @IsOptional()
   @IsString()
   @MaxLength(30, { message: '固件版本号最多 30 个字符' })
+  // 成功后会写回设备固件版本，格式非法会锁死后续升级判定
+  @IsFirmwareVersion()
   firmwareVersion?: string;
 
   @ApiPropertyOptional({ description: '升级失败原因', example: '固件包校验失败' })
