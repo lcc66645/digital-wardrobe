@@ -41,7 +41,7 @@ export class ReportUpgradeProgressDto {
   firmwareVersion?: string;
 
   @ApiPropertyOptional({ description: '升级失败原因', example: '固件包校验失败' })
-  // 仅在 status=FAILED 时允许传入，其余状态传入将被拒绝
+  // 仅在 status=FAILED 时校验；其余状态传入将由 service 层显式拒绝，而非静默丢弃
   @ValidateIf((o: ReportUpgradeProgressDto) => o.status === DeviceUpgradeStatus.FAILED)
   @IsString()
   @MaxLength(200, { message: '失败原因最多 200 个字符' })

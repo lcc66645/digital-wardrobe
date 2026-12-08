@@ -11,6 +11,7 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type {
   Device,
+  DeviceCredentialVo,
   DeviceUpgradeCheckVo,
   DeviceUpgradeTask,
 } from '@dw/shared';
@@ -76,6 +77,17 @@ export class DeviceController {
     @Param('id') id: string,
   ): Promise<Device> {
     return this.deviceService.unbind(current.userId, id);
+  }
+
+  @Post('devices/:id/credentials')
+  @ApiOperation({
+    summary: '签发/轮换设备端上报凭证（明文仅本次返回，重复调用旧凭证失效）',
+  })
+  issueCredentials(
+    @CurrentUser() current: RequestUser,
+    @Param('id') id: string,
+  ): Promise<DeviceCredentialVo> {
+    return this.deviceService.issueDeviceToken(current.userId, id);
   }
 
   // ---------------- OTA 固件升级 ----------------
