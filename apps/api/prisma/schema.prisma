@@ -54,7 +54,11 @@ model Clothing {
   occasion      String? // 取值见 shared: Occasion
   imageUrl      String?
   purchasePrice Float?
+  // 购入时间（原型 ⑥ 衣物详情「购入时间 2025-03」）
+  purchaseDate  DateTime?
   wearCount     Int      @default(0)
+  // 最近一次穿着时间，由 POST clothing/:id/wear 维护；null 表示从未穿过
+  lastWornAt    DateTime?
   status        String   @default("IN_USE") // 取值见 shared: ClothingStatus
   tags          String   @default("[]") // 数组序列化后的 JSON 文本，应用层 parse
   createdAt     DateTime @default(now())
@@ -64,6 +68,8 @@ model Clothing {
   outfitItems OutfitItem[]
 
   @@index([userId])
+  // 支撑「N 天没穿」筛选（按用户 + 最近穿着时间范围查询）
+  @@index([userId, lastWornAt])
 }
 
 // ---------------- 穿搭 ----------------
@@ -191,6 +197,8 @@ model Device {
   deviceToken        String?
   // 凭证签发/轮换时间，用于排查设备凭证异常
   deviceTokenIssuedAt DateTime?
+  // 凭证过期时间：到期后设备端上报一律 401，需由属主重新签发；null 视为长期有效（兼容历史数据）
+  deviceTokenExpiresAt DateTime?
 
   user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
   // 设备发起的升级任务记录
@@ -249,6 +257,10 @@ model Notification {
   title     String
   content   String?
   isRead    Boolean  @default(false)
+  // 跳转目标类型：取值见 shared: NotificationRefType，null 表示无跳转目标
+  refType   String?
+  // 跳转目标主键，与 refType 组合定位页面（原型 ⑬ 通知点击跳转）
+  refId     String?
   createdAt DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)

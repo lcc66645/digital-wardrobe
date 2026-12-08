@@ -92,6 +92,17 @@ export class DeviceController {
     return this.deviceService.issueDeviceToken(current.userId, id);
   }
 
+  @Delete('devices/:id/credentials')
+  @ApiOperation({
+    summary: '吊销设备端上报凭证（幂等，吊销后设备端上报一律 401）',
+  })
+  revokeCredentials(
+    @CurrentUser() current: RequestUser,
+    @Param('id') id: string,
+  ): Promise<Device> {
+    return this.deviceService.revokeDeviceToken(current.userId, id);
+  }
+
   // ---------------- OTA 固件升级 ----------------
 
   @Get('devices/:id/upgrade')

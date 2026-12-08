@@ -6,7 +6,9 @@ import {
 } from '@nestjs/common';
 import type { Comment as PrismaComment, Prisma } from '@prisma/client';
 import type { PaginatedResult } from '@dw/shared';
+import { NotificationRefType, NotificationType } from '@dw/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { NotificationService } from '../notification/notification.service';
 import { containsSensitive } from '../common/utils/sensitive.util';
 import { CreateCommentDto } from './dto/create-comment.dto';
 import { QueryCommentDto } from './dto/query-comment.dto';
@@ -32,7 +34,10 @@ export interface CommentVo {
 
 @Injectable()
 export class CommentService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notificationService: NotificationService,
+  ) {}
 
   /** 发表评论/回复：校验穿搭可评论、敏感词、父评论归属后，在事务内创建并累加 commentCount */
   async create(
@@ -59,6 +64,7 @@ export class CommentService {
       user: { connect: { id: userId } },
     };
 
+    let parentAuthorId: string | null = null;
     if (dto.parentId !== undefined) {
       const parent = await this.prisma.comment.findFirst({
         where: { id: dto.parentId, outfitId },
@@ -67,9 +73,10 @@ export class CommentService {
         throw new BadRequestException('父评论不存在或不属于该穿搭');
       }
       data.parent = { connect: { id: parent.id } };
+      parentAuthorId = parent.userId;
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const created = await this.prisma.$transaction(async (tx) => {
       const comment = await tx.comment.create({
         data,
         include: { user: true },
@@ -80,6 +87,48 @@ export class CommentService {
       });
       return this.toVo(comment);
     });
+
+    // 通知在事务提交后发送：通知失败不影响已成功的评论
+    await this.notifyOnComment(userId, created, outfit.userId, parentAuthorId);
+
+    return created;
+  }
+
+  /**
+   * 评论成功后发通知
+   * - 穿搭作者收到「评论了你的穿搭」，点击可跳到该穿搭详情
+   * - 回复时额外通知父评论作者；若父评论作者就是穿搭作者则不重复发送
+   * - 自己评论自己的穿搭不通知
+   */
+  private async notifyOnComment(
+    actorId: string,
+    comment: CommentVo,
+    outfitAuthorId: string,
+    parentAuthorId: string | null,
+  ): Promise<void> {
+    const actorName = comment.user.nickname;
+
+    await this.notificationService.notify({
+      userId: outfitAuthorId,
+      actorId,
+      type: NotificationType.INTERACTION,
+      title: `${actorName} 评论了你的穿搭`,
+      content: comment.content,
+      refType: NotificationRefType.OUTFIT,
+      refId: comment.outfitId,
+    });
+
+    if (parentAuthorId && parentAuthorId !== outfitAuthorId) {
+      await this.notificationService.notify({
+        userId: parentAuthorId,
+        actorId,
+        type: NotificationType.INTERACTION,
+        title: `${actorName} 回复了你的评论`,
+        content: comment.content,
+        refType: NotificationRefType.OUTFIT,
+        refId: comment.outfitId,
+      });
+    }
   }
 
   /** 分页查询某穿搭的评论（含作者信息），支持最新/最热排序 */

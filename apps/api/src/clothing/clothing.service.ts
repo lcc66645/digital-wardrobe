@@ -1,11 +1,17 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import type { Clothing as PrismaClothing, Prisma } from '@prisma/client';
 import type { Clothing as ClothingVo, PaginatedResult, Season } from '@dw/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { parseArray, stringifyArray } from '../common/utils/json-field.util';
+import { idleCutoff, parsePastDate } from './clothing-wear.util';
 import { CreateClothingDto } from './dto/create-clothing.dto';
 import { UpdateClothingDto } from './dto/update-clothing.dto';
 import { QueryClothingDto } from './dto/query-clothing.dto';
+import { WearClothingDto } from './dto/wear-clothing.dto';
 
 @Injectable()
 export class ClothingService {
@@ -25,11 +31,18 @@ export class ClothingService {
     if (dto.occasion !== undefined) data.occasion = dto.occasion;
     if (dto.imageUrl !== undefined) data.imageUrl = dto.imageUrl.trim();
     if (dto.purchasePrice !== undefined) data.purchasePrice = dto.purchasePrice;
+    if (dto.purchaseDate !== undefined) {
+      const purchaseDate = parsePastDate(dto.purchaseDate, new Date());
+      if (!purchaseDate) {
+        throw new BadRequestException('购入时间格式不正确或晚于当前时间');
+      }
+      data.purchaseDate = purchaseDate;
+    }
 
     return this.toVo(await this.prisma.clothing.create({ data }));
   }
 
-  /** 分页查询当前用户衣物，支持分类/状态/场合/季节/关键词筛选 */
+  /** 分页查询当前用户衣物，支持分类/状态/场合/季节/颜色/关键词/闲置天数筛选 */
   async findAll(
     userId: string,
     q: QueryClothingDto,
@@ -38,6 +51,7 @@ export class ClothingService {
     if (q.category) where.category = q.category;
     if (q.status) where.status = q.status;
     if (q.occasion) where.occasion = q.occasion;
+    if (q.color) where.color = q.color.trim();
     // seasons 以 JSON 文本存储，按带引号的枚举值做包含匹配，避免子串误匹配
     if (q.season) where.seasons = { contains: `"${q.season}"` };
     if (q.keyword) {
@@ -46,6 +60,15 @@ export class ClothingService {
         { name: { contains: kw } },
         { color: { contains: kw } },
         { tags: { contains: kw } },
+      ];
+    }
+    if (q.idleDays !== undefined) {
+      // 「N 天没穿」：最近穿着时间早于分界点，或从未穿过（lastWornAt 为空）
+      const cutoff = idleCutoff(q.idleDays, new Date());
+      where.AND = [
+        {
+          OR: [{ lastWornAt: null }, { lastWornAt: { lt: cutoff } }],
+        },
       ];
     }
 
@@ -88,12 +111,47 @@ export class ClothingService {
     if (dto.occasion !== undefined) data.occasion = dto.occasion;
     if (dto.imageUrl !== undefined) data.imageUrl = dto.imageUrl.trim();
     if (dto.purchasePrice !== undefined) data.purchasePrice = dto.purchasePrice;
+    if (dto.purchaseDate !== undefined) {
+      const purchaseDate = parsePastDate(dto.purchaseDate, new Date());
+      if (!purchaseDate) {
+        throw new BadRequestException('购入时间格式不正确或晚于当前时间');
+      }
+      data.purchaseDate = purchaseDate;
+    }
     if (dto.tags !== undefined)
       data.tags = stringifyArray(dto.tags.map((t) => t.trim()));
     if (dto.status !== undefined) data.status = dto.status;
 
     return this.toVo(
       await this.prisma.clothing.update({ where: { id }, data }),
+    );
+  }
+
+  /**
+   * 记录一次穿着：穿着次数 +1 并刷新最近穿着时间
+   *
+   * 支撑原型 ⑥「穿着 12 次」的增长与 ⑬⑰㊴「30 天没穿 / 超 60 天没穿」统计。
+   * wornAt 缺省取当前时间；不允许记到未来（容忍 1 分钟客户端时钟偏差）。
+   */
+  async wear(
+    userId: string,
+    id: string,
+    dto: WearClothingDto,
+  ): Promise<ClothingVo> {
+    await this.getOwned(userId, id);
+    const wornAt = parsePastDate(dto.wornAt, new Date());
+    if (!wornAt) {
+      throw new BadRequestException('穿着时间格式不正确或晚于当前时间');
+    }
+
+    return this.toVo(
+      await this.prisma.clothing.update({
+        where: { id },
+        data: {
+          wearCount: { increment: 1 },
+          lastWornAt: wornAt,
+        },
+      }),
     );
   }
 

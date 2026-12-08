@@ -104,6 +104,23 @@ export enum NotificationType {
   SYSTEM = 'SYSTEM',
 }
 
+/**
+ * 通知跳转目标类型
+ *
+ * 与 Notification.refId 组合，指明点击通知后应打开的页面：
+ * OUTFIT → 穿搭详情、COMMENT → 评论区、CLOTHING → 衣物详情、
+ * DEVICE → 硬件连接、USER → 博主主页、FEEDBACK → 意见反馈。
+ * refType 为 null 表示该通知无跳转目标（如系统公告、推荐提醒）。
+ */
+export enum NotificationRefType {
+  OUTFIT = 'OUTFIT',
+  COMMENT = 'COMMENT',
+  CLOTHING = 'CLOTHING',
+  DEVICE = 'DEVICE',
+  USER = 'USER',
+  FEEDBACK = 'FEEDBACK',
+}
+
 /** 硬件设备在线状态 */
 export enum DeviceOnlineStatus {
   ONLINE = 'ONLINE',

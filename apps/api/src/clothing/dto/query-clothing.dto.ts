@@ -1,11 +1,20 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
   ClothingCategory,
   ClothingStatus,
   Occasion,
   Season,
 } from '@dw/shared';
-import { IsEnum, IsOptional, IsString, MaxLength } from 'class-validator';
+import {
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { PaginationDto } from '../../common/dto/pagination.dto';
 
 /** 衣物分页+筛选查询参数 */
@@ -35,4 +44,24 @@ export class QueryClothingDto extends PaginationDto {
   @IsString()
   @MaxLength(30)
   keyword?: string;
+
+  @ApiPropertyOptional({ description: '按颜色精确筛选（原型 ⑭ 颜色筛选）', example: '米白' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  color?: string;
+
+  @ApiPropertyOptional({
+    description:
+      '只返回至少 N 天没穿的衣物（原型 ⑭ 穿着频率筛选 / ⑬⑰㊴「30 天没穿」）；从未穿过（lastWornAt 为空）的衣物一并计入',
+    minimum: 1,
+    maximum: 3650,
+    example: 30,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(3650)
+  idleDays?: number;
 }

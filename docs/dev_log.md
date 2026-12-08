@@ -580,3 +580,211 @@ Figma 原型有「㉙ OTA升级」画板（节点 `2:203`），实际读取画�
 2. 补 `Clothing.lastWornAt` 与 `wearCount` 递增入口，支撑原型 ⑥⑬⑰㊴ 的「没穿」类统计
 3. 设备凭证增加有效期与吊销入口，鉴权时判定过期
 4. 为 service 层补单测（解绑事务、升级状态流转、公开流过滤）
+
+---
+
+## 第 5 轮 · 2026-12-08 16:40
+
+### 运行环境
+
+本地电脑 LICC-BG-N1（Windows，Node v22.23.2），本地已装依赖且有 GitHub git 凭据，
+开发、验证、提交、推送全部在本地完成。仓库既有 `dev.db` 未触碰，验证用临时库
+`%TEMP%\dw-verify\round5.db`（本轮重新 `migrate deploy` + `seed` 重建）。
+
+### 本轮问题
+
+**问题 1：通知模块只有读接口，全站没有任何业务写入方；且无跳转字段（原型审查 #11 + 本轮新发现）**
+
+`NotificationService` 只有列表、未读数、单条已读、全部已读四个读接口。全仓搜索
+`prisma.notification.create*` 只命中 `prisma/seed.ts`——评论、点赞、收藏、关注、审核
+结果都不产生通知。也就是说除 seed 造的数据外，线上 ⑬ 通知页永远是空的，未读数恒为 0，
+「全部已读」也没有意义。同时 `Notification` 无 `refType` / `refId`，原型 ⑬ 四条通知
+即使有数据也点不动（原型审查第 5 轮第 11 项、第 6 轮未修正项均记为「后端亦无字段」）。
+
+**问题 2：衣物穿着数据链路缺失（原型审查 #12 / #13 / #14 / #16）**
+
+- `Clothing` 无 `lastWornAt`：⑬⑰㊴ 的「30 天没穿」「超 60 天没穿」无法计算；
+- `wearCount` 只读：`CreateClothingDto` / `UpdateClothingDto` 都没有该字段，也没有递增入口，
+  ⑥ 显示的「穿着 12 次」永远是初始值；
+- 无 `purchaseDate`：⑥ 的「购入时间 2025-03」无字段可存；
+- `QueryClothingDto` 无颜色与穿着频率筛选：⑭ 筛选页的「颜色」「穿着频率」两组条件无接口支撑。
+
+**问题 3：设备凭证无有效期与吊销入口（第 3、4 轮连续遗留，安全）**
+
+凭证自签发后长期有效，只能靠重新签发轮换。设备丢失或疑似泄露时，属主没有任何主动
+作废手段；凭证也没有到期时间，无法做周期性强制重签。
+
+### 已修正
+
+**问题 1：通知写入链路 + 跳转字段**
+
+- `packages/shared/src/enums.ts` 新增 `NotificationRefType`
+  （OUTFIT / COMMENT / CLOTHING / DEVICE / USER / FEEDBACK）
+- `schema.prisma` 的 `Notification` 增加 `refType`、`refId`（均可空）；
+  `packages/shared/src/models.ts` 的 `Notification` 同步两字段
+- `notification.service.ts` 新增 `create()`（内部写入）与 `notify()`（业务事件触发）：
+  - `notify` 先用 `shouldNotify()` 过滤自发自收（自己给自己点赞、评论、关注不通知）
+  - 写入失败只记 `Logger.error`、不抛异常：通知是附属数据，不能因其失败让已提交成功的
+    评论、点赞整体报错
+- 新增 `notification/notification.util.ts` 的 `shouldNotify()` 纯函数
+- 接入 4 个业务触发点（均在主事务提交后发送）：
+
+| 触发点 | 接收者 | 标题 | refType / refId |
+|---|---|---|---|
+| `comment.service.create` | 穿搭作者 | `{昵称} 评论了你的穿搭` | OUTFIT / outfitId |
+| `comment.service.create`（回复） | 父评论作者 | `{昵称} 回复了你的评论` | OUTFIT / outfitId |
+| `interaction.service.like` | 穿搭作者 | `{昵称} 赞了你的穿搭` | OUTFIT / outfitId |
+| `interaction.service.favorite` | 穿搭作者 | `{昵称} 收藏了你的穿搭` | OUTFIT / outfitId |
+| `interaction.service.follow` | 被关注者 | `{昵称} 关注了你` | USER / 关注者 id |
+| `admin.service.auditOutfit` | 穿搭作者 | `你的穿搭已通过审核` / `未通过审核` | OUTFIT / outfitId |
+
+- 幂等与去重：点赞、收藏、关注仅在**首次**建立关系时通知（重复调用不重复发）；
+  审核仅在 `auditStatus` **真正变化**时通知；回复时若父评论作者就是穿搭作者，只发 1 条
+- `NotificationModule` 导出 `NotificationService`；`CommentModule` / `InteractionModule` /
+  `AdminModule` 引入该模块
+- `interaction.service.ts` 的 `requireOutfit` 改为 `requireOutfitAuthor`（返回作者 id），
+  新增 `actorName()` 取触发者昵称（用户已不存在时兜底「有人」）
+
+**问题 2：衣物穿着数据链路**
+
+- `schema.prisma` 的 `Clothing` 增加 `purchaseDate`、`lastWornAt`（均可空）与
+  `@@index([userId, lastWornAt])`；`packages/shared` 的 `Clothing` / `AdminClothingVo` 同步
+- 新增 `POST /clothing/:id/wear`（`WearClothingDto`）：`wearCount + 1` 并写 `lastWornAt`；
+  `wornAt` 缺省取当前时间，不允许记到未来（容忍 1 分钟客户端时钟偏差）；
+  **不接受客户端传 `wearCount`**（`forbidNonWhitelisted` 拦截），穿着次数只能由该接口增长
+- 新增 `clothing/clothing-wear.util.ts` 纯函数：`idleCutoff()`（N 天没穿的分界点）、
+  `parsePastDate()`（过去时间解析，穿着与购入共用）
+- `QueryClothingDto` 新增 `idleDays`（1–3650，返回「至少 N 天没穿」的衣物，
+  `lastWornAt` 为空即从未穿过的一并计入）与 `color`（精确筛选）
+- `CreateClothingDto` 新增 `purchaseDate`（`UpdateClothingDto` 经 `PartialType` 继承）；
+  service 侧拒绝未来时间
+- `admin.service.toAdminClothingVo` 补两个新字段
+
+**问题 3：设备凭证有效期与吊销**
+
+- `schema.prisma` 的 `Device` 增加 `deviceTokenExpiresAt`（可空，null 视为长期有效以兼容历史凭证）
+- 新增 `device/utils/token-ttl.util.ts` 纯函数：`resolveTokenTtlDays()`（环境变量
+  `DEVICE_TOKEN_TTL_DAYS`，默认 90 天，非法值回退默认）、`tokenExpiresAt()`、
+  `isDeviceTokenExpired()`
+- 签发凭证时写入 `deviceTokenExpiresAt` 并在 `DeviceCredentialVo` 返回 `expiresAt`
+- `verifyDeviceCredentials` 增加过期判定：过期与错误凭证**同样返回 401**，
+  不向设备端暴露「已过期」细节
+- 新增 `DELETE /devices/:id/credentials` 吊销接口（幂等）：清空 token / 签发时间 / 过期时间
+- 解绑（`releaseDevice`）与重新绑定空闲设备时同步清空 `deviceTokenExpiresAt`
+
+### 修改文件
+
+| 文件 | 变更 |
+|---|---|
+| `packages/shared/src/enums.ts` | 新增 `NotificationRefType` |
+| `packages/shared/src/models.ts` | `Clothing` / `AdminClothingVo` 加两字段；`Notification` 加 `refType` / `refId`；`DeviceCredentialVo` 加 `expiresAt` |
+| `apps/api/prisma/schema.prisma` | `Clothing.purchaseDate` / `lastWornAt` + 索引；`Notification.refType` / `refId`；`Device.deviceTokenExpiresAt` |
+| `apps/api/prisma/migrations/20261208170000_add_wear_notification_ref_token_expiry/migration.sql` | 新增（5 条 ADD COLUMN + 1 条 CREATE INDEX） |
+| `apps/api/prisma/seed.ts` | 新增未穿过的「驼色羊毛大衣」；补 15 件衣物的 `lastWornAt` / `purchaseDate`；设备凭证补 `deviceTokenExpiresAt`；通知补 `refType` / `refId` |
+| `apps/api/src/clothing/clothing-wear.util.ts` | 新增 |
+| `apps/api/src/clothing/clothing-wear.spec.ts` | 新增（11 例） |
+| `apps/api/src/clothing/dto/wear-clothing.dto.ts` | 新增 |
+| `apps/api/src/clothing/dto/create-clothing.dto.ts` | 新增 `purchaseDate` |
+| `apps/api/src/clothing/dto/query-clothing.dto.ts` | 新增 `idleDays` / `color` |
+| `apps/api/src/clothing/clothing.service.ts` | 穿着记录、闲置与颜色筛选、购入时间校验 |
+| `apps/api/src/clothing/clothing.controller.ts` | 新增 `POST :id/wear` |
+| `apps/api/src/notification/notification.util.ts` | 新增 |
+| `apps/api/src/notification/notification.util.spec.ts` | 新增（3 例） |
+| `apps/api/src/notification/notification.service.ts` | 新增 `create` / `notify`，视图补 `refType` / `refId` |
+| `apps/api/src/notification/notification.module.ts` | 导出 `NotificationService` |
+| `apps/api/src/comment/comment.module.ts` / `comment.service.ts` | 引入通知模块；评论与回复通知 |
+| `apps/api/src/interaction/interaction.module.ts` / `interaction.service.ts` | 引入通知模块；点赞 / 收藏 / 关注通知 |
+| `apps/api/src/admin/admin.module.ts` / `admin.service.ts` | 引入通知模块；审核结果通知；管理端衣物视图补字段 |
+| `apps/api/src/device/utils/token-ttl.util.ts` | 新增 |
+| `apps/api/src/device/utils/token-ttl.spec.ts` | 新增（6 例） |
+| `apps/api/src/device/device.service.ts` | 凭证有效期、过期判定、吊销接口 |
+| `apps/api/src/device/device.controller.ts` | 新增 `DELETE devices/:id/credentials` |
+| `apps/api/package.json` | `test` 脚本新增 3 个 spec |
+
+### 验证结果
+
+**编译与类型检查**
+
+| 项 | 结果 |
+|---|---|
+| `npm run build --workspace @dw/shared` | 通过 |
+| `npm run prisma:generate --workspace @dw/api` | 通过（Prisma Client v5.22.0） |
+| `npm run typecheck --workspace @dw/api` | 通过，退出码 0 |
+| `npm run build --workspace @dw/api` | 通过，`dist/src/main.js`、`clothing-wear.util.js`、`token-ttl.util.js`、`notification.util.js` 均产出 |
+
+**单元测试（`npm run test --workspace @dw/api`）**
+
+| 文件 | 用例 | 通过 | 失败 |
+|---|---|---|---|
+| `version.util.spec.ts` | 5 | 5 | 0 |
+| `upgrade-state-machine.spec.ts` | 6 | 6 | 0 |
+| `device-dto.spec.ts` | 11 | 11 | 0 |
+| `token-ttl.spec.ts`（本轮新增） | 6 | 6 | 0 |
+| `roles.guard.spec.ts` | 6 | 6 | 0 |
+| `outfit-visibility.spec.ts` | 5 | 5 | 0 |
+| `clothing-wear.spec.ts`（本轮新增） | 11 | 11 | 0 |
+| `notification.util.spec.ts`（本轮新增） | 3 | 3 | 0 |
+| 合计 | 53 | 53 | 0 |
+
+**迁移可执行性**
+
+临时库 `%TEMP%\dw-verify\round5.db` 执行 `prisma migrate deploy`，7 个迁移全部成功应用
+（含本轮 `20261208170000_add_wear_notification_ref_token_expiry`）；随后 `npm run seed` 成功，
+衣物计数 9（seed 原有 8 件 + 新增未穿 1 件）。
+
+**运行时端到端实测（57 项断言，全部通过）**
+
+以 `PORT=3999`、`JWT_SECRET=verify-secret-round5`、`UPGRADE_TIMEOUT_MINUTES=30` 启动服务后
+用真实 HTTP 请求验证。启动日志确认新增路由 `/api/clothing/:id/wear`（POST）、
+`/api/devices/:id/credentials`（DELETE）均已映射；服务日志中无「通知写入失败」记录。
+
+| 分组 | 场景 | 结果 |
+|---|---|---|
+| 穿着数据 | 衣物列表 9 件均含 `lastWornAt` / `purchaseDate` | 通过 |
+| 闲置筛选 | `idleDays=30` 返回 4 件（45/75/90 天未穿 + 从未穿），均满足早于分界点 | 通过 |
+| 闲置筛选 | `idleDays=60` 返回 3 件；3 天前穿过的开衫不在 30 天结果内 | 通过 |
+| 闲置筛选 | `idleDays=0` 被拒 400 | 通过 |
+| 记录穿着 | 空入参 `wearCount` 0→1 且写 `lastWornAt`；穿过后退出 30 天没穿列表 | 通过 |
+| 记录穿着 | 未来时间 400、非法格式 400、30 秒时钟偏差放行、未声明 `wearCount` 400 | 通过 |
+| 记录穿着 | 越权穿他人衣物 404 | 通过 |
+| 颜色筛选 | `color=米白` 精确返回 1 件 | 通过 |
+| 购入时间 | 未来时间 400、合法值写入并可在详情读到 | 通过 |
+| 点赞通知 | 首次点赞 +1（refType=OUTFIT、refId=o1、标题含昵称）；重复点赞不重复；自赞不通知 | 通过 |
+| 评论通知 | 评论 +1 并带跳转字段；自评不通知；回复时父评论作者即穿搭作者只 +1 | 通过 |
+| 评论通知 | 他人评论 u2 的穿搭，u2 通知 +1 | 通过 |
+| 关注通知 | 首次关注 +1（refType=USER、refId=关注者）；重复关注不重复 | 通过 |
+| 审核通知 | 通过 +1、重复审核同状态不再通知、驳回同样通知（type=SYSTEM） | 通过 |
+| 通知读取 | 未读数、单条已读可用；他人标记我的通知 404 | 通过 |
+| 凭证有效期 | 签发返回 64 位 hex 与 `expiresAt`（TTL 90 天）；有效凭证上报 200 | 通过 |
+| 凭证有效期 | 库内过期时间改到昨天后，设备上报与查询升级均 401 | 通过 |
+| 凭证吊销 | 吊销成功且响应不含凭证；吊销后上报 401；重复吊销幂等 200；越权吊销 404 | 通过 |
+| 凭证轮换 | 重新签发后新凭证 200、旧凭证 401 | 通过 |
+| 回归 | 解绑后凭证失效 401 | 通过 |
+
+说明：首轮执行时有 1 项断言失败，原因是验证脚本把关注接口的返回码写成了 201，
+而该接口带 `@HttpCode(HttpStatus.OK)` 实际返回 200；产品行为本身正确（通知数 8→9）。
+修正断言后重置临时库重跑，57 项全部通过。
+
+### 未完成项
+
+- **登录契约冲突仍未处理**（原型审查第 5 轮第 1、2 项，阻塞级）：原型 ⑳ 为「手机号 + 验证码」，
+  后端 `LoginDto` 为「手机号 + 密码」且无发验证码接口。需产品决策，本轮未臆造接口。
+- **通知无推送通道**：本轮只补齐站内通知写入与跳转字段，未做推送（APNs / 厂商通道 / 短信）；
+  也未做通知设置（原型 ㊵ 六项开关 + 免打扰时段）。
+- **通知去重仅按事件**：同一用户对同一穿搭反复「取消再点赞」会产生多条通知，未做聚合。
+- **`Clothing` 仍无转卖价**（原型 ㉝ 二手转卖价）、无 `wearCount` 手工修正入口（按设计只能递增）。
+- **「N 天没穿」把从未穿过的衣物一并计入**：新购入当天的衣物也会出现在结果里，
+  若产品要区分「新买未穿」与「闲置」，需增加 `purchaseDate` 参与判定。
+- **设备凭证过期后无自动续期**：设备端需由属主重新签发，未做设备端自助续签流程。
+- **单测仍只覆盖纯函数、DTO 与守卫**：service 层事务与通知写入依赖运行时端到端实测。
+- **超时回收仍为惰性触发**；固件包实际下发未做。
+- **角色只有 USER / ADMIN 两档**，无细粒度权限矩阵与审计日志（原型 Web-⑨ / Web-⑩）。
+- **Web 管理端需改用管理员账号登录**（seed 管理员 `13900000000` / `123456`）。
+
+### 下轮计划
+
+1. 补原型 ㊵ 通知设置（用户级开关 + 免打扰时段）与通知聚合去重
+2. 补 ㉝ 二手转卖价字段与 ㉛ 账号注销（7 天冷静期）接口
+3. 为 service 层补单测（穿着记录、通知触发、凭证签发与吊销）
+4. 继续与产品确认登录契约方向后补验证码登录或改造原型
+

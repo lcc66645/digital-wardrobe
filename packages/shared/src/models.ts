@@ -13,6 +13,7 @@ import {
   Mood,
   AuditStatus,
   NotificationType,
+  NotificationRefType,
   DeviceOnlineStatus,
   DeviceUpgradeStatus,
   FeedbackType,
@@ -76,7 +77,11 @@ export interface Clothing {
   occasion: Occasion | null;
   imageUrl: string | null;
   purchasePrice: number | null;
+  /** 购入时间，未填写为 null */
+  purchaseDate: Date | null;
   wearCount: number;
+  /** 最近一次穿着时间，从未穿过为 null（由 POST clothing/:id/wear 维护） */
+  lastWornAt: Date | null;
   status: ClothingStatus;
   tags: string[];
   createdAt: Date;
@@ -96,7 +101,9 @@ export interface AdminClothingVo {
   occasion: Occasion | null;
   imageUrl: string | null;
   purchasePrice: number | null;
+  purchaseDate: Date | null;
   wearCount: number;
+  lastWornAt: Date | null;
   status: ClothingStatus;
   tags: string[];
   createdAt: Date;
@@ -213,6 +220,8 @@ export interface DeviceCredentialVo {
   /** 设备端上报凭证，需与 SN 组合使用 */
   deviceToken: string;
   issuedAt: Date;
+  /** 凭证过期时间，到期后设备端上报一律 401，需重新签发 */
+  expiresAt: Date;
 }
 
 /** 管理端设备视图：设备字段 + 绑定用户摘要（未绑定时 ownerName/ownerPhone 为 null） */
@@ -293,6 +302,10 @@ export interface Notification {
   title: string;
   content: string | null;
   isRead: boolean;
+  /** 点击通知后的跳转目标类型，无跳转目标时为 null */
+  refType: NotificationRefType | null;
+  /** 跳转目标主键，与 refType 组合定位页面；无跳转目标时为 null */
+  refId: string | null;
   createdAt: Date;
 }
 

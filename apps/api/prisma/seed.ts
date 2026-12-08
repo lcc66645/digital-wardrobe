@@ -29,6 +29,7 @@ const SEED_PASSWORD = '123456';
 const BCRYPT_ROUNDS = 10;
 const dayMs = 24 * 60 * 60 * 1000;
 const daysAgo = (n: number): Date => new Date(Date.now() - n * dayMs);
+const daysLater = (n: number): Date => new Date(Date.now() + n * dayMs);
 const jarr = (v: unknown[]): string => JSON.stringify(v);
 const img = (key: string): string =>
   `https://cdn.digital-wardrobe.local/seed/${key}.jpg`;
@@ -337,6 +338,57 @@ async function main(): Promise<void> {
     },
   });
 
+  // u1 新购入但从未穿过的衣物：用于验证「从未穿过」也计入 N 天没穿
+  const c9 = await prisma.clothing.create({
+    data: {
+      userId: u1.id,
+      name: '驼色羊毛大衣',
+      category: 'OUTERWEAR',
+      color: '驼色',
+      seasons: jarr(['WINTER']),
+      occasion: 'WORK',
+      imageUrl: img('c-coat'),
+      purchasePrice: 1299,
+      wearCount: 0,
+      status: 'IN_USE',
+      tags: jarr(['新购']),
+    },
+  });
+
+  // ---------------- 穿着数据（lastWornAt / purchaseDate） ----------------
+  // 支撑原型 ⑥「购入时间」「穿着 N 次」与 ⑬⑰㊴「30 天没穿 / 超 60 天没穿」筛选验证
+  console.log('== 补齐穿着与购入时间 ==');
+  const wearSamples: Array<{
+    id: string;
+    lastWornAt: Date | null;
+    purchaseDate: Date;
+  }> = [
+    { id: c1.id, lastWornAt: daysAgo(3), purchaseDate: daysAgo(200) },
+    { id: c2.id, lastWornAt: daysAgo(5), purchaseDate: daysAgo(180) },
+    { id: c3.id, lastWornAt: daysAgo(45), purchaseDate: daysAgo(300) },
+    { id: c4.id, lastWornAt: daysAgo(75), purchaseDate: daysAgo(400) },
+    { id: c5.id, lastWornAt: daysAgo(1), purchaseDate: daysAgo(120) },
+    { id: c6.id, lastWornAt: daysAgo(20), purchaseDate: daysAgo(90) },
+    { id: c7.id, lastWornAt: daysAgo(10), purchaseDate: daysAgo(260) },
+    { id: c8.id, lastWornAt: daysAgo(90), purchaseDate: daysAgo(500) },
+    { id: c9.id, lastWornAt: null, purchaseDate: daysAgo(15) },
+    { id: b1.id, lastWornAt: daysAgo(7), purchaseDate: daysAgo(150) },
+    { id: b2.id, lastWornAt: daysAgo(40), purchaseDate: daysAgo(220) },
+    { id: b3.id, lastWornAt: null, purchaseDate: daysAgo(60) },
+    { id: s1.id, lastWornAt: daysAgo(35), purchaseDate: daysAgo(280) },
+    { id: s2.id, lastWornAt: daysAgo(12), purchaseDate: daysAgo(130) },
+    { id: w1.id, lastWornAt: daysAgo(2), purchaseDate: daysAgo(100) },
+  ];
+  for (const sample of wearSamples) {
+    await prisma.clothing.update({
+      where: { id: sample.id },
+      data: {
+        lastWornAt: sample.lastWornAt,
+        purchaseDate: sample.purchaseDate,
+      },
+    });
+  }
+
   // ---------------- 穿搭 + 单品关联 ----------------
   console.log('== 创建穿搭与单品关联 ==');
   const o1 = await prisma.outfit.create({
@@ -479,7 +531,7 @@ async function main(): Promise<void> {
   // 设备端上报凭证：seed 固定值便于联调设备端接口（真实设备由 POST devices/:id/credentials 签发随机凭证）
   const seedDeviceToken = (): string => randomBytes(32).toString('hex');
   const d1Token = seedDeviceToken();
-  await prisma.device.create({
+  const d1 = await prisma.device.create({
     data: {
       sn: 'DW-SEED-001',
       userId: u1.id,
@@ -489,6 +541,7 @@ async function main(): Promise<void> {
       lastOnlineAt: daysAgo(0),
       deviceToken: d1Token,
       deviceTokenIssuedAt: daysAgo(0),
+      deviceTokenExpiresAt: daysLater(90),
     },
   });
   await prisma.device.create({
@@ -501,6 +554,7 @@ async function main(): Promise<void> {
       lastOnlineAt: daysAgo(5),
       deviceToken: seedDeviceToken(),
       deviceTokenIssuedAt: daysAgo(5),
+      deviceTokenExpiresAt: daysLater(85),
     },
   });
   // 未绑定的空闲设备（后台硬件列表需要展示无主设备）
@@ -581,6 +635,8 @@ async function main(): Promise<void> {
         title: '陈穿搭 赞了你的穿搭',
         content: '通勤温柔感，开衫配牛仔裤真的很耐看',
         isRead: false,
+        refType: 'OUTFIT',
+        refId: o1.id,
       },
       {
         userId: u1.id,
@@ -588,6 +644,8 @@ async function main(): Promise<void> {
         title: '苏小格 评论了你',
         content: '开衫和牛仔裤很显气质',
         isRead: false,
+        refType: 'OUTFIT',
+        refId: o1.id,
       },
       {
         userId: u1.id,
@@ -602,6 +660,8 @@ async function main(): Promise<void> {
         title: '智能硬件电量提醒',
         content: '你的拍照硬件电量低于 50%，建议及时充电',
         isRead: false,
+        refType: 'DEVICE',
+        refId: d1.id,
       },
       {
         userId: u1.id,

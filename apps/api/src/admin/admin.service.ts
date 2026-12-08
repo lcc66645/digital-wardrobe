@@ -6,6 +6,8 @@ import {
   ClothingStatus,
   DeviceOnlineStatus,
   FeedbackHandleStatus,
+  NotificationRefType,
+  NotificationType,
   Occasion,
   Season,
   UserStatus,
@@ -30,6 +32,7 @@ import { parseArray, stringifyArray } from '../common/utils/json-field.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { DeviceService } from '../device/device.service';
 import { DeviceUpgradeService } from '../device/device-upgrade.service';
+import { NotificationService } from '../notification/notification.service';
 import { isValidVersion } from '../device/utils/version.util';
 import { AuditOutfitDto } from './dto/audit-outfit.dto';
 import { CreateFirmwareReleaseDto } from './dto/create-firmware-release.dto';
@@ -78,6 +81,7 @@ export class AdminService {
     private readonly prisma: PrismaService,
     private readonly deviceUpgradeService: DeviceUpgradeService,
     private readonly deviceService: DeviceService,
+    private readonly notificationService: NotificationService,
   ) {}
 
   /** 数据看板聚合：总览计数 + 近 7 天趋势 + 三类枚举分布 */
@@ -258,6 +262,20 @@ export class AdminService {
       data: { auditStatus: dto.auditStatus },
       include: { user: { select: { nickname: true, phone: true } } },
     });
+
+    // 仅在审核状态真正发生变化时通知作者，避免重复审核刷屏
+    if (existing.auditStatus !== dto.auditStatus) {
+      const approved = dto.auditStatus === AuditStatus.APPROVED;
+      await this.notificationService.notify({
+        userId: existing.userId,
+        type: NotificationType.SYSTEM,
+        title: approved ? '你的穿搭已通过审核' : '你的穿搭未通过审核',
+        content: approved ? '穿搭已在社区公开可见' : '请调整内容后重新发布',
+        refType: NotificationRefType.OUTFIT,
+        refId: id,
+      });
+    }
+
     return this.toAdminOutfitVo(updated);
   }
 
@@ -590,7 +608,9 @@ export class AdminService {
       occasion: c.occasion as AdminClothingVo['occasion'],
       imageUrl: c.imageUrl,
       purchasePrice: c.purchasePrice,
+      purchaseDate: c.purchaseDate,
       wearCount: c.wearCount,
+      lastWornAt: c.lastWornAt,
       status: c.status as AdminClothingVo['status'],
       tags: parseArray<string>(c.tags),
       createdAt: c.createdAt,

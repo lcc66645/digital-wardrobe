@@ -19,6 +19,11 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { BindDeviceDto } from './dto/bind-device.dto';
 import { ReportDeviceDto } from './dto/report-device.dto';
+import {
+  isDeviceTokenExpired,
+  resolveTokenTtlDays,
+  tokenExpiresAt,
+} from './utils/token-ttl.util';
 
 /** 设备端凭证字节数：32 字节随机数，hex 编码后为 64 字符 */
 const DEVICE_TOKEN_BYTES = 32;
@@ -70,6 +75,7 @@ export class DeviceService {
         // 由新属主重新签发，避免上一任持有者的凭证继续可用
         deviceToken: null,
         deviceTokenIssuedAt: null,
+        deviceTokenExpiresAt: null,
       },
     });
     return this.toVo(bound);
@@ -105,6 +111,7 @@ export class DeviceService {
           onlineStatus: OnlineStatus.OFFLINE,
           deviceToken: null,
           deviceTokenIssuedAt: null,
+          deviceTokenExpiresAt: null,
           // 仅在进行中时改写升级状态，保留 SUCCESS/FAILED 等历史结果供排查
           ...(inProgress
             ? {
@@ -182,6 +189,7 @@ export class DeviceService {
    * 签发/轮换设备端上报凭证
    * - 凭证为 32 字节随机数的 hex 编码，明文仅本次返回，服务端不做二次可逆存储
    * - 重复调用即轮换，旧凭证立即失效（设备端需同步更新，否则上报被拒）
+   * - 凭证带有效期（默认 90 天，环境变量 DEVICE_TOKEN_TTL_DAYS 覆盖），到期后需重新签发
    */
   async issueDeviceToken(
     userId: string,
@@ -190,18 +198,55 @@ export class DeviceService {
     const device = await this.requireOwned(userId, id);
     const deviceToken = randomBytes(DEVICE_TOKEN_BYTES).toString('hex');
     const issuedAt = new Date();
+    const expiresAt = tokenExpiresAt(
+      resolveTokenTtlDays(process.env.DEVICE_TOKEN_TTL_DAYS),
+      issuedAt,
+    );
 
     await this.prisma.device.update({
       where: { id: device.id },
-      data: { deviceToken, deviceTokenIssuedAt: issuedAt },
+      data: {
+        deviceToken,
+        deviceTokenIssuedAt: issuedAt,
+        deviceTokenExpiresAt: expiresAt,
+      },
     });
 
-    return { deviceId: device.id, sn: device.sn, deviceToken, issuedAt };
+    return {
+      deviceId: device.id,
+      sn: device.sn,
+      deviceToken,
+      issuedAt,
+      expiresAt,
+    };
+  }
+
+  /**
+   * 吊销设备端凭证（幂等）
+   *
+   * 设备丢失或疑似泄露时，属主可主动吊销；吊销后设备端上报一律 401，
+   * 需重新签发。已无凭证时直接返回当前设备视图，不报错。
+   */
+  async revokeDeviceToken(userId: string, id: string): Promise<DeviceVo> {
+    const device = await this.requireOwned(userId, id);
+    if (!device.deviceToken) {
+      return this.toVo(device);
+    }
+    const updated = await this.prisma.device.update({
+      where: { id: device.id },
+      data: {
+        deviceToken: null,
+        deviceTokenIssuedAt: null,
+        deviceTokenExpiresAt: null,
+      },
+    });
+    return this.toVo(updated);
   }
 
   /**
    * 校验设备端凭证（SN + token）
-   * 校验失败统一返回 401，不区分「SN 不存在」与「凭证不匹配」，避免枚举设备 SN。
+   * 校验失败统一返回 401，不区分「SN 不存在」「凭证不匹配」与「凭证已过期」，
+   * 避免枚举设备 SN 与探测凭证状态。
    * 使用 timingSafeEqual 做定长比较，避免按字节比较带来的时序侧信道。
    * 未绑定设备一律拒绝：即使库中残留历史凭证（老数据），也不允许无主设备上报。
    */
@@ -210,6 +255,11 @@ export class DeviceService {
       where: { sn: sn.trim() },
     });
     if (!device || !device.deviceToken || device.userId === null) {
+      throw new UnauthorizedException('设备凭证无效');
+    }
+
+    // 过期凭证与错误凭证同样返回 401，不向设备端暴露「已过期」细节
+    if (isDeviceTokenExpired(device.deviceTokenExpiresAt, new Date())) {
       throw new UnauthorizedException('设备凭证无效');
     }
 

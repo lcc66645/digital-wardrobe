@@ -8,6 +8,7 @@ import {
 import {
   ArrayMaxSize,
   IsArray,
+  IsDateString,
   IsEnum,
   IsNumber,
   IsOptional,
@@ -57,6 +58,14 @@ export class CreateClothingDto {
   @IsNumber({ maxDecimalPlaces: 2 }, { message: '购入价格式不正确' })
   @Min(0, { message: '购入价不能为负' })
   purchasePrice?: number;
+
+  @ApiPropertyOptional({
+    description: '购入时间（ISO 8601），不得晚于当前时间',
+    example: '2025-03-15T00:00:00.000Z',
+  })
+  @IsOptional()
+  @IsDateString({}, { message: '购入时间格式不正确，需为 ISO 8601 日期字符串' })
+  purchaseDate?: string;
 
   @ApiPropertyOptional({ description: '自定义标签，最多 10 个、每个 10 字', isArray: true, example: ['百搭', '显瘦'] })
   @IsOptional()

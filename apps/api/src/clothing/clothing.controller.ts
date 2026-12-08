@@ -20,6 +20,7 @@ import { ClothingService } from './clothing.service';
 import { CreateClothingDto } from './dto/create-clothing.dto';
 import { UpdateClothingDto } from './dto/update-clothing.dto';
 import { QueryClothingDto } from './dto/query-clothing.dto';
+import { WearClothingDto } from './dto/wear-clothing.dto';
 
 @ApiTags('clothing')
 @ApiBearerAuth()
@@ -63,6 +64,16 @@ export class ClothingController {
     @Body() dto: UpdateClothingDto,
   ): Promise<ClothingVo> {
     return this.clothingService.update(current.userId, id, dto);
+  }
+
+  @Post(':id/wear')
+  @ApiOperation({ summary: '记录一次穿着（穿着次数 +1 并刷新最近穿着时间）' })
+  wear(
+    @CurrentUser() current: RequestUser,
+    @Param('id') id: string,
+    @Body() dto: WearClothingDto,
+  ): Promise<ClothingVo> {
+    return this.clothingService.wear(current.userId, id, dto);
   }
 
   @Delete(':id')

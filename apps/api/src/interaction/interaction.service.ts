@@ -1,7 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import type { Outfit as OutfitVo, PaginatedResult } from '@dw/shared';
+import { NotificationRefType, NotificationType } from '@dw/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { NotificationService } from '../notification/notification.service';
 import { parseArray } from '../common/utils/json-field.util';
 import { QueryInteractionDto } from './dto/query-interaction.dto';
 
@@ -48,35 +50,53 @@ export interface UserBriefVo {
 
 @Injectable()
 export class InteractionService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notificationService: NotificationService,
+  ) {}
 
   // ---------------- 点赞 ----------------
 
-  /** 点赞（幂等）：已点赞则不重复计数，事务内创建并累加 likeCount */
+  /** 点赞（幂等）：已点赞则不重复计数，事务内创建并累加 likeCount；仅首次点赞发通知 */
   async like(userId: string, outfitId: string): Promise<LikeToggleVo> {
-    await this.requireOutfit(outfitId);
-    return this.prisma.$transaction(async (tx) => {
+    const authorId = await this.requireOutfitAuthor(outfitId);
+    const result = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.like.findUnique({
         where: { userId_outfitId: { userId, outfitId } },
       });
+      let isNew = false;
       if (!existing) {
         await tx.like.create({ data: { userId, outfitId } });
         await tx.outfit.update({
           where: { id: outfitId },
           data: { likeCount: { increment: 1 } },
         });
+        isNew = true;
       }
       const latest = await tx.outfit.findUnique({
         where: { id: outfitId },
         select: { likeCount: true },
       });
-      return { liked: true, likeCount: latest!.likeCount };
+      return { likeCount: latest!.likeCount, isNew };
     });
+
+    if (result.isNew) {
+      await this.notificationService.notify({
+        userId: authorId,
+        actorId: userId,
+        type: NotificationType.INTERACTION,
+        title: `${await this.actorName(userId)} 赞了你的穿搭`,
+        refType: NotificationRefType.OUTFIT,
+        refId: outfitId,
+      });
+    }
+
+    return { liked: true, likeCount: result.likeCount };
   }
 
   /** 取消点赞（幂等）：未点赞时不报错也不递减 */
   async unlike(userId: string, outfitId: string): Promise<LikeToggleVo> {
-    await this.requireOutfit(outfitId);
+    await this.requireOutfitAuthor(outfitId);
     return this.prisma.$transaction(async (tx) => {
       const deleted = await tx.like.deleteMany({ where: { userId, outfitId } });
       if (deleted.count > 0) {
@@ -95,20 +115,35 @@ export class InteractionService {
 
   // ---------------- 收藏 ----------------
 
-  /** 收藏（幂等）：upsert 保证重复收藏不产生多条 */
+  /** 收藏（幂等）：upsert 保证重复收藏不产生多条；仅首次收藏发通知 */
   async favorite(userId: string, outfitId: string): Promise<FavoriteToggleVo> {
-    await this.requireOutfit(outfitId);
+    const authorId = await this.requireOutfitAuthor(outfitId);
+    const existing = await this.prisma.favorite.findUnique({
+      where: { userId_outfitId: { userId, outfitId } },
+    });
     await this.prisma.favorite.upsert({
       where: { userId_outfitId: { userId, outfitId } },
       create: { userId, outfitId },
       update: {},
     });
+
+    if (!existing) {
+      await this.notificationService.notify({
+        userId: authorId,
+        actorId: userId,
+        type: NotificationType.INTERACTION,
+        title: `${await this.actorName(userId)} 收藏了你的穿搭`,
+        refType: NotificationRefType.OUTFIT,
+        refId: outfitId,
+      });
+    }
+
     return { favorited: true };
   }
 
   /** 取消收藏（幂等） */
   async unfavorite(userId: string, outfitId: string): Promise<FavoriteToggleVo> {
-    await this.requireOutfit(outfitId);
+    await this.requireOutfitAuthor(outfitId);
     await this.prisma.favorite.deleteMany({ where: { userId, outfitId } });
     return { favorited: false };
   }
@@ -152,12 +187,17 @@ export class InteractionService {
 
   // ---------------- 关注 ----------------
 
-  /** 关注（幂等）：禁止关注自己，upsert 保证重复关注不产生多条 */
+  /** 关注（幂等）：禁止关注自己，upsert 保证重复关注不产生多条；仅首次关注发通知 */
   async follow(userId: string, targetId: string): Promise<FollowToggleVo> {
     if (userId === targetId) {
       throw new BadRequestException('不能关注自己');
     }
     await this.requireUser(targetId);
+    const existing = await this.prisma.follow.findUnique({
+      where: {
+        followerId_followingId: { followerId: userId, followingId: targetId },
+      },
+    });
     await this.prisma.follow.upsert({
       where: {
         followerId_followingId: { followerId: userId, followingId: targetId },
@@ -165,6 +205,19 @@ export class InteractionService {
       create: { followerId: userId, followingId: targetId },
       update: {},
     });
+
+    if (!existing) {
+      await this.notificationService.notify({
+        userId: targetId,
+        actorId: userId,
+        type: NotificationType.INTERACTION,
+        title: `${await this.actorName(userId)} 关注了你`,
+        // 点击跳到关注者主页
+        refType: NotificationRefType.USER,
+        refId: userId,
+      });
+    }
+
     return { following: true };
   }
 
@@ -257,15 +310,25 @@ export class InteractionService {
 
   // ---------------- 内部工具 ----------------
 
-  /** 校验穿搭存在，否则 404 */
-  private async requireOutfit(outfitId: string): Promise<void> {
+  /** 校验穿搭存在并返回其作者 id，否则 404 */
+  private async requireOutfitAuthor(outfitId: string): Promise<string> {
     const outfit = await this.prisma.outfit.findUnique({
       where: { id: outfitId },
-      select: { id: true },
+      select: { id: true, userId: true },
     });
     if (!outfit) {
       throw new NotFoundException('穿搭不存在');
     }
+    return outfit.userId;
+  }
+
+  /** 触发者昵称，用于拼通知标题；用户已不存在时兜底为「有人」 */
+  private async actorName(userId: string): Promise<string> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { nickname: true },
+    });
+    return user?.nickname ?? '有人';
   }
 
   /** 校验用户存在，否则 404 */
