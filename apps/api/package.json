@@ -11,7 +11,7 @@
     "start:dev": "nest start --watch",
     "start:prod": "node dist/src/main.js",
     "typecheck": "tsc --noEmit",
-    "test": "ts-node --transpile-only src/device/utils/version.util.spec.ts && ts-node --transpile-only src/device/upgrade-state-machine.spec.ts && ts-node --transpile-only src/device/dto/device-dto.spec.ts && ts-node --transpile-only src/device/utils/token-ttl.spec.ts && ts-node --transpile-only src/auth/roles.guard.spec.ts && ts-node --transpile-only src/outfit/outfit-visibility.spec.ts && ts-node --transpile-only src/clothing/clothing-wear.spec.ts && ts-node --transpile-only src/notification/notification.util.spec.ts",
+    "test": "ts-node --transpile-only src/device/utils/version.util.spec.ts && ts-node --transpile-only src/device/upgrade-state-machine.spec.ts && ts-node --transpile-only src/device/dto/device-dto.spec.ts && ts-node --transpile-only src/device/utils/token-ttl.spec.ts && ts-node --transpile-only src/auth/roles.guard.spec.ts && ts-node --transpile-only src/outfit/outfit-visibility.spec.ts && ts-node --transpile-only src/clothing/clothing-wear.spec.ts && ts-node --transpile-only src/clothing/clothing-lifecycle.spec.ts && ts-node --transpile-only src/users/account-deletion.spec.ts && ts-node --transpile-only src/notification/notification.util.spec.ts && ts-node --transpile-only src/notification/notification-setting.spec.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",

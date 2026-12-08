@@ -31,6 +31,27 @@ export enum ClothingStatus {
   DISCARDED = 'DISCARDED',
 }
 
+/**
+ * 已处理（离开在用状态）的衣物状态集合
+ *
+ * 与原型 ㉝ 衣物生命周期的四种去向一一对应：收纳 / 捐赠 / 二手转卖 / 丢弃。
+ * 衣橱列表默认不含这些状态的衣物，需显式传 includeDisposed 才返回。
+ */
+export const DISPOSED_CLOTHING_STATUSES: readonly ClothingStatus[] = [
+  ClothingStatus.STORED,
+  ClothingStatus.DONATED,
+  ClothingStatus.RESOLD,
+  ClothingStatus.DISCARDED,
+];
+
+/**
+ * 衣物是否已离开在用状态
+ * 已处理的衣物不再参与穿着记录、闲置统计与推荐候选。
+ */
+export function isDisposedClothing(status: ClothingStatus | string): boolean {
+  return DISPOSED_CLOTHING_STATUSES.includes(status as ClothingStatus);
+}
+
 /** 衣物品类 */
 export enum ClothingCategory {
   TOP = 'TOP',

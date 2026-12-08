@@ -28,6 +28,10 @@ model User {
   status       String   @default("ACTIVE") // 取值见 shared: UserStatus
   // 角色：取值见 shared: UserRole，管理端接口鉴权依据
   role         String   @default("USER")
+  // 账号注销申请时间：非空表示已进入冷静期；冷静期内可随时撤销
+  deletionRequestedAt DateTime?
+  // 冷静期届满后落库的软删除标记：非空即账号已注销，不再允许登录与访问
+  deletedAt    DateTime?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -36,11 +40,14 @@ model User {
   comments    Comment[]
   devices     Device[]
   notifications Notification[]
+  notificationSetting NotificationSetting?
   feedback    Feedback[]
   likes       Like[]
   favorites   Favorite[]
   followsAsFollower  Follow[] @relation("follower")
   followsAsFollowing Follow[] @relation("following")
+
+  @@index([deletionRequestedAt])
 }
 
 // ---------------- 衣物 ----------------
@@ -60,6 +67,10 @@ model Clothing {
   // 最近一次穿着时间，由 POST clothing/:id/wear 维护；null 表示从未穿过
   lastWornAt    DateTime?
   status        String   @default("IN_USE") // 取值见 shared: ClothingStatus
+  // 二手转卖成交价（元）：仅 status=RESOLD 时有值，支撑原型 ㉝「回血，记录转卖价」
+  resalePrice   Float?
+  // 处理时间：离开在用状态（收纳/捐赠/转卖/丢弃）时写入，恢复在用时清空
+  disposedAt    DateTime?
   tags          String   @default("[]") // 数组序列化后的 JSON 文本，应用层 parse
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
@@ -70,6 +81,8 @@ model Clothing {
   @@index([userId])
   // 支撑「N 天没穿」筛选（按用户 + 最近穿着时间范围查询）
   @@index([userId, lastWornAt])
+  // 支撑衣橱列表默认排除已处理衣物（按用户 + 生命周期状态查询）
+  @@index([userId, status])
 }
 
 // ---------------- 穿搭 ----------------
@@ -266,6 +279,26 @@ model Notification {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+// ---------------- 通知设置（原型 ㊵ 通知设置） ----------------
+// 每个用户至多一条；记录不存在时按「全部开启 + 免打扰关闭」的默认值处理。
+model NotificationSetting {
+  userId             String   @id
+  // 六类通知开关，与 shared: NotificationType 一一对应
+  recommendEnabled   Boolean  @default(true)
+  wardrobeEnabled    Boolean  @default(true)
+  interactionEnabled Boolean  @default(true)
+  deviceEnabled      Boolean  @default(true)
+  reportEnabled      Boolean  @default(true)
+  systemEnabled      Boolean  @default(true)
+  // 免打扰：开启后，起止时间段内不写入任何通知（跨零点时段如 22:00–08:00 同样生效）
+  quietHoursEnabled  Boolean  @default(false)
+  quietHoursStart    String   @default("22:00") // HH:mm
+  quietHoursEnd      String   @default("08:00") // HH:mm
+  updatedAt          DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 // ---------------- 意见反馈 ----------------

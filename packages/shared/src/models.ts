@@ -36,8 +36,31 @@ export interface User {
   status: UserStatus;
   /** 角色，管理端接口鉴权依据；默认 USER */
   role: UserRole;
+  /** 账号注销申请时间；非空表示处于冷静期，可随时撤销 */
+  deletionRequestedAt: Date | null;
+  /** 冷静期届满后的软删除标记；非空即账号已注销 */
+  deletedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/**
+ * 账号注销状态（GET/POST/DELETE users/me/deletion）
+ *
+ * 冷静期内账号功能不受影响，可随时撤销；届满后账号转为已注销，
+ * 不再允许登录与访问，历史数据保留（软删除），不做物理清除。
+ */
+export interface AccountDeletionStatusVo {
+  /** 是否已提交注销申请（处于冷静期） */
+  requested: boolean;
+  /** 申请时间，未申请为 null */
+  requestedAt: Date | null;
+  /** 冷静期届满时间，未申请为 null */
+  scheduledAt: Date | null;
+  /** 距离届满剩余天数（向上取整）；未申请或已届满为 0 */
+  remainingDays: number;
+  /** 冷静期总天数 */
+  cooldownDays: number;
 }
 
 /** 用户简要信息：社区场景下挂在穿搭、评论、关注关系上的作者摘要 */
@@ -83,6 +106,15 @@ export interface Clothing {
   /** 最近一次穿着时间，从未穿过为 null（由 POST clothing/:id/wear 维护） */
   lastWornAt: Date | null;
   status: ClothingStatus;
+  /** 二手转卖成交价（元）；仅 status=RESOLD 时有值 */
+  resalePrice: number | null;
+  /** 处理时间：离开在用状态时写入，恢复在用时清空 */
+  disposedAt: Date | null;
+  /**
+   * 单次穿着成本（元）= 购入价 ÷ 穿着次数，保留 1 位小数
+   * 未填购入价或从未穿过时为 null（原型 ㉝「单次成本 ¥13.0」）
+   */
+  costPerWear: number | null;
   tags: string[];
   createdAt: Date;
   updatedAt: Date;
@@ -105,6 +137,9 @@ export interface AdminClothingVo {
   wearCount: number;
   lastWornAt: Date | null;
   status: ClothingStatus;
+  resalePrice: number | null;
+  disposedAt: Date | null;
+  costPerWear: number | null;
   tags: string[];
   createdAt: Date;
   updatedAt: Date;
@@ -307,6 +342,28 @@ export interface Notification {
   /** 跳转目标主键，与 refType 组合定位页面；无跳转目标时为 null */
   refId: string | null;
   createdAt: Date;
+}
+
+/**
+ * 用户通知设置（原型 ㊵ 通知设置）
+ *
+ * 六项开关与 NotificationType 一一对应；免打扰时段按本地时间判断，
+ * 起止相同视为全天免打扰，起大于止视为跨零点时段（如 22:00–08:00）。
+ */
+export interface NotificationSetting {
+  userId: string;
+  recommendEnabled: boolean;
+  wardrobeEnabled: boolean;
+  interactionEnabled: boolean;
+  deviceEnabled: boolean;
+  reportEnabled: boolean;
+  systemEnabled: boolean;
+  quietHoursEnabled: boolean;
+  /** 免打扰开始时间，格式 HH:mm */
+  quietHoursStart: string;
+  /** 免打扰结束时间，格式 HH:mm */
+  quietHoursEnd: string;
+  updatedAt: Date;
 }
 
 export interface Feedback {
