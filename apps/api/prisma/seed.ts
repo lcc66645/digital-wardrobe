@@ -8,6 +8,7 @@
  */
 import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import { randomBytes } from 'node:crypto';
 
 const prisma = new PrismaClient();
 
@@ -20,6 +21,8 @@ const SEED_PHONES = [
   '13900000005',
 ];
 const SEED_DEVICE_SNS = ['DW-SEED-001', 'DW-SEED-002', 'DW-SEED-003'];
+// 固件版本为全局字典（version 唯一），按 version upsert，不随用户作用域清理
+const SEED_FIRMWARE_VERSIONS = ['1.3.0', '1.4.2', '1.5.0'];
 
 const SEED_PASSWORD = '123456';
 const BCRYPT_ROUNDS = 10;
@@ -457,6 +460,9 @@ async function main(): Promise<void> {
 
   // ---------------- 硬件设备 ----------------
   console.log('== 创建设备 ==');
+  // 设备端上报凭证：seed 固定值便于联调设备端接口（真实设备由 POST devices/:id/credentials 签发随机凭证）
+  const seedDeviceToken = (): string => randomBytes(32).toString('hex');
+  const d1Token = seedDeviceToken();
   await prisma.device.create({
     data: {
       sn: 'DW-SEED-001',
@@ -465,6 +471,8 @@ async function main(): Promise<void> {
       battery: 86,
       onlineStatus: 'ONLINE',
       lastOnlineAt: daysAgo(0),
+      deviceToken: d1Token,
+      deviceTokenIssuedAt: daysAgo(0),
     },
   });
   await prisma.device.create({
@@ -475,6 +483,8 @@ async function main(): Promise<void> {
       battery: 42,
       onlineStatus: 'OFFLINE',
       lastOnlineAt: daysAgo(5),
+      deviceToken: seedDeviceToken(),
+      deviceTokenIssuedAt: daysAgo(5),
     },
   });
   // 未绑定的空闲设备（后台硬件列表需要展示无主设备）
@@ -488,6 +498,62 @@ async function main(): Promise<void> {
       lastOnlineAt: null,
     },
   });
+  console.log(`设备 DW-SEED-001 端上报凭证：${d1Token}`);
+
+  // ---------------- 固件发布包 ----------------
+  console.log('== 创建固件发布包 ==');
+  // 1.3.0 对齐 Figma「㉙ OTA升级」画板的三条更新内容；1.5.0 为未发布草稿，用于验证发布/下线逻辑
+  const firmwareSeeds = [
+    {
+      version: '1.3.0',
+      changelog: jarr([
+        '优化拍照识别准确率',
+        '修复蓝牙偶发断连问题',
+        '降低待机功耗',
+      ]),
+      fileUrl: 'https://cdn.digital-wardrobe.local/firmware/dw-1.3.0.bin',
+      fileSize: 2_418_688,
+      checksum: 'a3f5c1d2e4b6a8790c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b',
+      isForced: false,
+      isPublished: true,
+      releasedAt: daysAgo(30),
+    },
+    {
+      version: '1.4.2',
+      changelog: jarr(['新增衣物色彩校准', '修复相册导入偶发失败']),
+      fileUrl: 'https://cdn.digital-wardrobe.local/firmware/dw-1.4.2.bin',
+      fileSize: 2_621_440,
+      checksum: 'b4e6d2c3f5a7b9801d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c',
+      isForced: false,
+      isPublished: true,
+      releasedAt: daysAgo(7),
+    },
+    {
+      version: '1.5.0',
+      changelog: jarr(['重构蓝牙连接栈', '修复低电量关机后无法唤醒的问题']),
+      fileUrl: 'https://cdn.digital-wardrobe.local/firmware/dw-1.5.0.bin',
+      fileSize: 2_883_584,
+      checksum: 'c5f7e3d4a6b8c0912e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d',
+      isForced: true,
+      isPublished: false,
+      releasedAt: daysAgo(0),
+    },
+  ];
+  for (const fw of firmwareSeeds) {
+    await prisma.firmwareRelease.upsert({
+      where: { version: fw.version },
+      create: fw,
+      update: {
+        changelog: fw.changelog,
+        fileUrl: fw.fileUrl,
+        fileSize: fw.fileSize,
+        checksum: fw.checksum,
+        isForced: fw.isForced,
+        isPublished: fw.isPublished,
+        releasedAt: fw.releasedAt,
+      },
+    });
+  }
 
   // ---------------- 通知 ----------------
   console.log('== 创建通知 ==');
@@ -576,6 +642,9 @@ async function main(): Promise<void> {
     favorite: await prisma.favorite.count(),
     follow: await prisma.follow.count(),
     device: await prisma.device.count({ where: { sn: { in: SEED_DEVICE_SNS } } }),
+    firmwareRelease: await prisma.firmwareRelease.count({
+      where: { version: { in: SEED_FIRMWARE_VERSIONS } },
+    }),
     notification: await prisma.notification.count(),
     feedback: await prisma.feedback.count(),
   };
