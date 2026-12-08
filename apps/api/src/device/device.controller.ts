@@ -9,20 +9,30 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { Device } from '@dw/shared';
+import type {
+  Device,
+  DeviceUpgradeCheckVo,
+  DeviceUpgradeTask,
+} from '@dw/shared';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import type { RequestUser } from '../auth/jwt.strategy';
+import { DeviceUpgradeService } from './device-upgrade.service';
 import { DeviceService } from './device.service';
 import { BindDeviceDto } from './dto/bind-device.dto';
 import { ReportDeviceDto } from './dto/report-device.dto';
+import { ReportUpgradeProgressDto } from './dto/report-upgrade-progress.dto';
+import { StartUpgradeDto } from './dto/start-upgrade.dto';
 
 @ApiTags('device')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
 @Controller()
 export class DeviceController {
-  constructor(private readonly deviceService: DeviceService) {}
+  constructor(
+    private readonly deviceService: DeviceService,
+    private readonly upgradeService: DeviceUpgradeService,
+  ) {}
 
   @Post('devices/bind')
   @ApiOperation({ summary: '绑定设备（按 SN 配对，幂等）' })
@@ -66,5 +76,45 @@ export class DeviceController {
     @Param('id') id: string,
   ): Promise<Device> {
     return this.deviceService.unbind(current.userId, id);
+  }
+
+  // ---------------- OTA 固件升级 ----------------
+
+  @Get('devices/:id/upgrade')
+  @ApiOperation({ summary: '检查设备可升级固件版本' })
+  checkUpgrade(
+    @CurrentUser() current: RequestUser,
+    @Param('id') id: string,
+  ): Promise<DeviceUpgradeCheckVo> {
+    return this.upgradeService.checkUpgrade(current.userId, id);
+  }
+
+  @Post('devices/:id/upgrade')
+  @ApiOperation({ summary: '发起 OTA 升级（生成升级任务）' })
+  startUpgrade(
+    @CurrentUser() current: RequestUser,
+    @Param('id') id: string,
+    @Body() dto: StartUpgradeDto,
+  ): Promise<DeviceUpgradeTask> {
+    return this.upgradeService.startUpgrade(current.userId, id, dto);
+  }
+
+  @Patch('devices/:id/upgrade/progress')
+  @ApiOperation({ summary: '设备端上报升级进度（下载/刷写/成功/失败）' })
+  reportUpgradeProgress(
+    @CurrentUser() current: RequestUser,
+    @Param('id') id: string,
+    @Body() dto: ReportUpgradeProgressDto,
+  ): Promise<DeviceUpgradeTask> {
+    return this.upgradeService.reportProgress(current.userId, id, dto);
+  }
+
+  @Get('devices/:id/upgrade/tasks')
+  @ApiOperation({ summary: '设备升级任务历史（最近 20 条）' })
+  listUpgradeTasks(
+    @CurrentUser() current: RequestUser,
+    @Param('id') id: string,
+  ): Promise<DeviceUpgradeTask[]> {
+    return this.upgradeService.listTasks(current.userId, id);
   }
 }

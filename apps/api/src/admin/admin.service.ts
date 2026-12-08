@@ -22,17 +22,21 @@ import type {
   DashboardTrendPoint,
   DashboardVo,
   DistributionItem,
+  FirmwareRelease,
   Mood,
   PaginatedResult,
 } from '@dw/shared';
-import { parseArray } from '../common/utils/json-field.util';
+import { parseArray, stringifyArray } from '../common/utils/json-field.util';
 import { PrismaService } from '../prisma/prisma.service';
+import { isValidVersion } from '../device/utils/version.util';
 import { AuditOutfitDto } from './dto/audit-outfit.dto';
+import { CreateFirmwareReleaseDto } from './dto/create-firmware-release.dto';
 import { QueryAdminClothingDto } from './dto/query-admin-clothing.dto';
 import { QueryAdminDeviceDto } from './dto/query-admin-device.dto';
 import { UpdateClothingStatusDto } from './dto/update-clothing-status.dto';
 import { QueryAdminOutfitDto } from './dto/query-admin-outfit.dto';
 import { QueryAdminUserDto } from './dto/query-admin-user.dto';
+import { UpdateFirmwarePublishDto } from './dto/update-firmware-publish.dto';
 import { UpdateUserStatusDto } from './dto/update-user-status.dto';
 
 /** 管理端用户结构：不暴露密码哈希 */
@@ -322,6 +326,91 @@ export class AdminService {
     return this.toAdminDeviceVo(updated);
   }
 
+  // ---------------- OTA 固件发布管理 ----------------
+
+  /** 管理端固件版本列表：按发布时间倒序，含未发布版本 */
+  async listFirmwareReleases(): Promise<FirmwareRelease[]> {
+    const rows = await this.prisma.firmwareRelease.findMany({
+      orderBy: [{ releasedAt: 'desc' }, { version: 'desc' }],
+    });
+    return rows.map((r) => this.toFirmwareVo(r));
+  }
+
+  /**
+   * 创建固件发布包
+   * - 版本号必须为合法语义化版本，否则拒绝（避免脏版本号导致升级判定失效）
+   * - 版本号唯一，重复创建返回 400
+   */
+  async createFirmwareRelease(
+    dto: CreateFirmwareReleaseDto,
+  ): Promise<FirmwareRelease> {
+    const version = dto.version.trim();
+    if (!isValidVersion(version)) {
+      throw new BadRequestException(
+        '版本号格式不合法，应为语义化版本（如 1.3.0）',
+      );
+    }
+
+    const existing = await this.prisma.firmwareRelease.findUnique({
+      where: { version },
+    });
+    if (existing) {
+      throw new BadRequestException(`固件版本 ${version} 已存在`);
+    }
+
+    const created = await this.prisma.firmwareRelease.create({
+      data: {
+        version,
+        changelog: stringifyArray(dto.changelog),
+        fileUrl: dto.fileUrl.trim(),
+        fileSize: dto.fileSize ?? null,
+        checksum: dto.checksum ?? null,
+        isForced: dto.isForced ?? false,
+        isPublished: dto.isPublished ?? false,
+      },
+    });
+    return this.toFirmwareVo(created);
+  }
+
+  /** 切换固件发布状态：下线版本后用户侧不再可见，正在升级的设备不受影响 */
+  async setFirmwarePublished(
+    id: string,
+    dto: UpdateFirmwarePublishDto,
+  ): Promise<FirmwareRelease> {
+    const existing = await this.prisma.firmwareRelease.findUnique({
+      where: { id },
+    });
+    if (!existing) {
+      throw new NotFoundException('固件版本不存在');
+    }
+
+    const updated = await this.prisma.firmwareRelease.update({
+      where: { id },
+      data: { isPublished: dto.isPublished },
+    });
+    return this.toFirmwareVo(updated);
+  }
+
+  /** 固件实体转对外视图：changelog 解析为数组 */
+  private toFirmwareVo(r: {
+    id: string;
+    version: string;
+    changelog: string;
+    fileUrl: string;
+    fileSize: number | null;
+    checksum: string | null;
+    isForced: boolean;
+    isPublished: boolean;
+    releasedAt: Date;
+    createdAt: Date;
+    updatedAt: Date;
+  }): FirmwareRelease {
+    return {
+      ...r,
+      changelog: parseArray<string>(r.changelog),
+    };
+  }
+
   /** 搭配必备品类：缺少这些品类难以独立成组一套日常搭配 */
   private static readonly REQUIRED_CATEGORIES: ClothingCategory[] = [
     ClothingCategory.TOP,
@@ -537,6 +626,11 @@ export class AdminService {
       battery: d.battery,
       onlineStatus: d.onlineStatus as AdminDeviceVo['onlineStatus'],
       lastOnlineAt: d.lastOnlineAt,
+      upgradeStatus: d.upgradeStatus as AdminDeviceVo['upgradeStatus'],
+      targetFirmwareVersion: d.targetFirmwareVersion,
+      upgradeProgress: d.upgradeProgress,
+      upgradeError: d.upgradeError,
+      upgradeUpdatedAt: d.upgradeUpdatedAt,
     };
   }
 

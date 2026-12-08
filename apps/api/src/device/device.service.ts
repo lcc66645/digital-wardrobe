@@ -4,7 +4,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { Device as DeviceVo, DeviceOnlineStatus } from '@dw/shared';
-import { DeviceOnlineStatus as OnlineStatus } from '@dw/shared';
+import {
+  DeviceOnlineStatus as OnlineStatus,
+  DeviceUpgradeStatus,
+} from '@dw/shared';
 import type { Device } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { BindDeviceDto } from './dto/bind-device.dto';
@@ -120,6 +123,7 @@ export class DeviceService {
     return {
       ...d,
       onlineStatus: d.onlineStatus as DeviceOnlineStatus,
+      upgradeStatus: d.upgradeStatus as DeviceUpgradeStatus,
     };
   }
 }

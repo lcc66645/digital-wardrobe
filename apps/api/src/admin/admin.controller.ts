@@ -5,6 +5,7 @@ import {
   Get,
   Param,
   Patch,
+  Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -16,6 +17,7 @@ import type {
   AdminOutfitVo,
   AlgorithmOverviewVo,
   DashboardVo,
+  FirmwareRelease,
   PaginatedResult,
 } from '@dw/shared';
 import type { User } from '@prisma/client';
@@ -24,11 +26,13 @@ import type { RequestUser } from '../auth/jwt.strategy';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AdminService } from './admin.service';
 import { AuditOutfitDto } from './dto/audit-outfit.dto';
+import { CreateFirmwareReleaseDto } from './dto/create-firmware-release.dto';
 import { QueryAdminClothingDto } from './dto/query-admin-clothing.dto';
 import { QueryAdminDeviceDto } from './dto/query-admin-device.dto';
 import { UpdateClothingStatusDto } from './dto/update-clothing-status.dto';
 import { QueryAdminOutfitDto } from './dto/query-admin-outfit.dto';
 import { QueryAdminUserDto } from './dto/query-admin-user.dto';
+import { UpdateFirmwarePublishDto } from './dto/update-firmware-publish.dto';
 import { UpdateUserStatusDto } from './dto/update-user-status.dto';
 
 type AdminSafeUser = Omit<User, 'passwordHash'>;
@@ -122,5 +126,30 @@ export class AdminController {
   @ApiOperation({ summary: '管理后台-算法推荐数据底座与策略口径聚合' })
   getAlgorithmOverview(): Promise<AlgorithmOverviewVo> {
     return this.adminService.getAlgorithmOverview();
+  }
+
+  // ---------------- OTA 固件发布管理 ----------------
+
+  @Get('firmware')
+  @ApiOperation({ summary: '管理后台-固件版本列表（含未发布版本）' })
+  listFirmware(): Promise<FirmwareRelease[]> {
+    return this.adminService.listFirmwareReleases();
+  }
+
+  @Post('firmware')
+  @ApiOperation({ summary: '管理后台-创建固件发布包' })
+  createFirmware(
+    @Body() dto: CreateFirmwareReleaseDto,
+  ): Promise<FirmwareRelease> {
+    return this.adminService.createFirmwareRelease(dto);
+  }
+
+  @Patch('firmware/:id/publish')
+  @ApiOperation({ summary: '管理后台-发布/下线固件版本' })
+  setFirmwarePublished(
+    @Param('id') id: string,
+    @Body() dto: UpdateFirmwarePublishDto,
+  ): Promise<FirmwareRelease> {
+    return this.adminService.setFirmwarePublished(id, dto);
   }
 }

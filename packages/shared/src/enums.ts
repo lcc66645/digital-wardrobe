@@ -90,6 +90,29 @@ export enum DeviceOnlineStatus {
   OFFLINE = 'OFFLINE',
 }
 
+/** 设备 OTA 升级状态 */
+export enum DeviceUpgradeStatus {
+  /** 无升级任务 */
+  IDLE = 'IDLE',
+  /** 已下发升级指令，设备尚未开始 */
+  PENDING = 'PENDING',
+  /** 设备下载固件包中 */
+  DOWNLOADING = 'DOWNLOADING',
+  /** 设备刷写固件中 */
+  INSTALLING = 'INSTALLING',
+  /** 升级成功 */
+  SUCCESS = 'SUCCESS',
+  /** 升级失败 */
+  FAILED = 'FAILED',
+}
+
+/** 升级进行中的状态集合（前端据此显示进度条并禁用重复发起） */
+export const UPGRADE_IN_PROGRESS_STATUSES: readonly DeviceUpgradeStatus[] = [
+  DeviceUpgradeStatus.PENDING,
+  DeviceUpgradeStatus.DOWNLOADING,
+  DeviceUpgradeStatus.INSTALLING,
+];
+
 /** 意见反馈类型 */
 export enum FeedbackType {
   BUG = 'BUG',

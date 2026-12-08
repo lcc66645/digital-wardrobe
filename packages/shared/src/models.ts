@@ -13,6 +13,7 @@ import {
   AuditStatus,
   NotificationType,
   DeviceOnlineStatus,
+  DeviceUpgradeStatus,
   FeedbackType,
   FeedbackHandleStatus,
 } from './enums';
@@ -159,6 +160,11 @@ export interface Device {
   battery: number | null;
   onlineStatus: DeviceOnlineStatus;
   lastOnlineAt: Date | null;
+  upgradeStatus: DeviceUpgradeStatus;
+  targetFirmwareVersion: string | null;
+  upgradeProgress: number | null;
+  upgradeError: string | null;
+  upgradeUpdatedAt: Date | null;
 }
 
 /** 管理端设备视图：设备字段 + 绑定用户摘要（未绑定时 ownerName/ownerPhone 为 null） */
@@ -172,6 +178,64 @@ export interface AdminDeviceVo {
   battery: number | null;
   onlineStatus: DeviceOnlineStatus;
   lastOnlineAt: Date | null;
+  upgradeStatus: DeviceUpgradeStatus;
+  targetFirmwareVersion: string | null;
+  upgradeProgress: number | null;
+  upgradeError: string | null;
+  upgradeUpdatedAt: Date | null;
+}
+
+// ---------------- OTA 固件升级 ----------------
+
+/** 固件发布包（changelog 已解析为数组） */
+export interface FirmwareRelease {
+  id: string;
+  version: string;
+  changelog: string[];
+  fileUrl: string;
+  fileSize: number | null;
+  checksum: string | null;
+  isForced: boolean;
+  isPublished: boolean;
+  releasedAt: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** 设备升级任务记录 */
+export interface DeviceUpgradeTask {
+  id: string;
+  deviceId: string;
+  releaseId: string;
+  fromVersion: string | null;
+  toVersion: string;
+  status: DeviceUpgradeStatus;
+  progress: number;
+  errorMessage: string | null;
+  startedAt: Date;
+  finishedAt: Date | null;
+}
+
+/**
+ * 升级检查结果（GET devices/:id/upgrade）
+ * hasUpgrade=false 时 release 为 null，前端据此决定是否展示升级弹窗
+ */
+export interface DeviceUpgradeCheckVo {
+  deviceId: string;
+  /** 设备当前固件版本，未上报过为 null */
+  currentVersion: string | null;
+  /** 是否有可升级版本 */
+  hasUpgrade: boolean;
+  /** 可升级到的目标版本（hasUpgrade=false 时为 null） */
+  release: FirmwareRelease | null;
+  /** 设备当前升级状态 */
+  upgradeStatus: DeviceUpgradeStatus;
+  /** 升级进度百分比，未开始为 null */
+  upgradeProgress: number | null;
+  /** 是否强制升级（true 时 App 端不可选「稍后」） */
+  isForced: boolean;
+  /** 最近一次升级失败原因 */
+  upgradeError: string | null;
 }
 
 export interface Notification {
