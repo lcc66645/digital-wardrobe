@@ -113,6 +113,46 @@ export const UPGRADE_IN_PROGRESS_STATUSES: readonly DeviceUpgradeStatus[] = [
   DeviceUpgradeStatus.INSTALLING,
 ];
 
+/**
+ * 设备端允许上报的升级状态
+ * IDLE 与 PENDING 由服务端维护：IDLE 表示无任务，PENDING 表示已下发指令但设备尚未开始，
+ * 若允许设备上报这两个状态，设备可把进行中的任务「改回」空闲，从而绕过重复发起保护。
+ */
+export const UPGRADE_REPORTABLE_STATUSES: readonly DeviceUpgradeStatus[] = [
+  DeviceUpgradeStatus.DOWNLOADING,
+  DeviceUpgradeStatus.INSTALLING,
+  DeviceUpgradeStatus.SUCCESS,
+  DeviceUpgradeStatus.FAILED,
+];
+
+/**
+ * 升级状态机：校验「任务当前状态 → 设备上报状态」是否为合法转换
+ *
+ * - PENDING：指令已下发，设备可开始下载、直接刷写，也可直接判定成功/失败
+ * - DOWNLOADING / INSTALLING：允许同状态重复上报（进度刷新）与向后推进
+ * - SUCCESS / FAILED 为终态，任务已结束，不接受任何后续上报
+ *
+ * 非法转换一律由服务端拒绝，避免设备端异常上报污染升级状态。
+ */
+export function isUpgradeTransitionAllowed(
+  from: DeviceUpgradeStatus,
+  to: DeviceUpgradeStatus,
+): boolean {
+  if (!UPGRADE_REPORTABLE_STATUSES.includes(to)) return false;
+
+  switch (from) {
+    case DeviceUpgradeStatus.PENDING:
+    case DeviceUpgradeStatus.DOWNLOADING:
+      return true;
+    case DeviceUpgradeStatus.INSTALLING:
+      // 刷写阶段不可回退到下载
+      return to !== DeviceUpgradeStatus.DOWNLOADING;
+    default:
+      // IDLE / SUCCESS / FAILED 均不接受上报
+      return false;
+  }
+}
+
 /** 意见反馈类型 */
 export enum FeedbackType {
   BUG = 'BUG',

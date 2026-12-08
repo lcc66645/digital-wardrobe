@@ -185,6 +185,10 @@ model Device {
   upgradeError    String?
   // 最近一次升级状态变更时间
   upgradeUpdatedAt DateTime?
+  // 设备端上报凭证（与 SN 组合鉴权），仅设备侧持有，不随任何设备视图对外暴露
+  deviceToken        String?
+  // 凭证签发/轮换时间，用于排查设备凭证异常
+  deviceTokenIssuedAt DateTime?
 
   user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
   // 设备发起的升级任务记录
