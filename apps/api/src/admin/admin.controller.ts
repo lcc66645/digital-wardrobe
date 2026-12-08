@@ -152,4 +152,13 @@ export class AdminController {
   ): Promise<FirmwareRelease> {
     return this.adminService.setFirmwarePublished(id, dto);
   }
+
+  @Post('upgrade-tasks/reap')
+  @ApiOperation({
+    summary:
+      '管理后台-立即回收超时未上报的升级任务（返回回收条数）',
+  })
+  reapStaleUpgradeTasks(): Promise<{ reapedCount: number }> {
+    return this.adminService.reapStaleUpgradeTasks();
+  }
 }

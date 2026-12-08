@@ -167,6 +167,19 @@ export interface Device {
   upgradeUpdatedAt: Date | null;
 }
 
+/**
+ * 设备端凭证签发结果（POST devices/:id/credentials）
+ * deviceToken 明文仅在签发时返回一次，服务端只存其本身（用于比对），
+ * 该字段不出现在任何设备列表/详情视图中，避免随接口泄漏。
+ */
+export interface DeviceCredentialVo {
+  deviceId: string;
+  sn: string;
+  /** 设备端上报凭证，需与 SN 组合使用 */
+  deviceToken: string;
+  issuedAt: Date;
+}
+
 /** 管理端设备视图：设备字段 + 绑定用户摘要（未绑定时 ownerName/ownerPhone 为 null） */
 export interface AdminDeviceVo {
   id: string;
