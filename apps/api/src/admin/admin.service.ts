@@ -46,22 +46,22 @@ type AdminSafeUser = Omit<User, 'passwordHash'>;
 
 /** 附带所属用户摘要的衣物（Prisma include 结果类型） */
 type ClothingWithOwner = Prisma.ClothingGetPayload<{
-  include: { user: { select: { nickname: true, phone: true } } };
+  include: { user: { select: { nickname: true; phone: true } } };
 }>;
 
 /** 附带作者摘要的穿搭（Prisma include 结果类型） */
 type OutfitWithOwner = Prisma.OutfitGetPayload<{
-  include: { user: { select: { nickname: true, phone: true } } };
+  include: { user: { select: { nickname: true; phone: true } } };
 }>;
 
 /** 附带作者摘要的评论（Prisma include 结果类型） */
 type CommentWithOwner = Prisma.CommentGetPayload<{
-  include: { user: { select: { nickname: true, phone: true } } };
+  include: { user: { select: { nickname: true; phone: true } } };
 }>;
 
 /** 附带绑定用户摘要的设备（Prisma include 结果类型） */
 type DeviceWithOwner = Prisma.DeviceGetPayload<{
-  include: { user: { select: { nickname: true, phone: true } } };
+  include: { user: { select: { nickname: true; phone: true } } };
 }>;
 
 /** 本地日期键 yyyy-mm-dd（按运行环境本地时区，不依赖数据库日期函数，跨库一致） */
