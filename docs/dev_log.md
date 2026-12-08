@@ -414,3 +414,169 @@ Figma 原型有「㉙ OTA升级」画板（节点 `2:203`），实际读取画�
 2. 设备凭证增加有效期与吊销入口，鉴权时判定过期
 3. 为 service 层补单测（解绑事务、升级状态流转、版本兜底）
 4. 评估超时回收改为定时任务
+
+---
+
+## 第 4 轮 · 2026-12-08 15:40
+
+### 运行环境
+
+本地电脑 LICC-BG-N1（Windows，Node v22.23.2），本地已装依赖且有 GitHub git 凭据，
+本轮开发、验证、提交、推送全部在本地完成。仓库既有 `dev.db` 未触碰，验证用临时库
+`%TEMP%\dw-verify\round4.db`。
+
+### 本轮问题
+
+**问题 1：管理端接口无角色校验，任意登录用户可操作后台**（承接第 3 轮下轮计划第 1 条）
+
+`AdminController` 仅挂 `JwtAuthGuard`，任何登录用户都能调用 `/admin/*`：
+强制解绑他人设备、发布固件、审核穿搭、封禁用户。原型审查第 5 轮（`docs/audit_log.md`）
+把它标为「与 Web-⑨ 角色权限画板承诺完全相反，且属越权风险」。
+
+**问题 2：首页穿搭墙、他人穿搭详情、博主主页三个接口不存在**（原型审查第 5 轮阻塞级缺口）
+
+- `GET /outfit` 的 where 固定为 `{ userId }`，只返回本人；全站没有任何「公开穿搭流」接口，
+  原型 ① 首页穿搭墙无数据来源；
+- `GET /outfit/:id` 走 `getOwned`，非本人一律 404，原型 ⑦ 穿搭详情（他人穿搭）打不开；
+- 无 `GET /users/:id`，原型 ㉘ 博主主页（资料 / 穿搭数 / 粉丝数 / 关注数 / 是否已关注）无接口。
+
+评论、点赞、收藏已支持他人已发布穿搭（`comment.service` 只校验发布与审核状态，不校验归属），
+因此补齐读取侧即可打通社区链路。
+
+### 已修正
+
+**问题 1：角色模型 + 角色守卫**
+
+- `packages/shared/src/enums.ts` 新增 `UserRole`（USER / ADMIN）
+- `packages/shared/src/models.ts` 的 `User` 增加 `role: UserRole`
+- `schema.prisma` 的 `User` 增加 `role String @default("USER")`；新增迁移
+  `20261208154500_add_user_role`，仅一条 `ADD COLUMN ... NOT NULL DEFAULT 'USER'`，
+  既有用户一律为普通用户，不删除、不改写既有数据
+- 新增 `auth/roles.decorator.ts`（`@Roles(...)`）与 `auth/roles.guard.ts`（`RolesGuard`）：
+  未声明角色时放行；已登录但角色不匹配返回 403；未登录返回 401
+- `auth/jwt.strategy.ts` 的 `RequestUser` 增加 `role`，**每次请求回查数据库取角色**，
+  管理员被降权后旧 token 立即失效，无需等 token 过期
+- `admin.controller.ts` 改为 `@UseGuards(JwtAuthGuard, RolesGuard)` + `@Roles(UserRole.ADMIN)`，
+  覆盖全部 17 个管理端路由
+- `prisma/seed.ts` 新增管理员账号 `13900000000`（角色 ADMIN，密码与其余 seed 用户一致），
+  并纳入 seed 清理作用域
+
+**问题 2：公开读取链路**
+
+- `packages/shared/src/enums.ts` 新增 `isPublicOutfit()`：统一「已发布 + 审核通过」判定，
+  避免各模块各写一份导致口径漂移；`comment.service` 的同类判断本轮未改动（保持既有行为）
+- 新增 `outfit/outfit-visibility.ts` 的 `canViewOutfit(viewerId, outfit)`：
+  本人任意状态可读，他人仅公开可读
+- `outfit.service.ts`：
+  - `findOne` 改为「本人任意状态可读，他人仅公开可读」，不可见统一 404，不暴露存在性；
+    `update` / `remove` 仍用 `getOwned`，**放宽读取的同时写操作权限不变**
+  - 新增 `findPublicFeed`：强制 `isPublished=true + auditStatus=APPROVED`，
+    **忽略入参中的 `isPublished` / `auditStatus`**，防止客户端越权拉取未审核内容；
+    按 `createdAt` 倒序，返回带作者摘要的 `PublicOutfitVo`
+- `outfit.controller.ts` 新增 `GET /outfit/feed`，声明在 `@Get(':id')` 之前，避免被当成 id 匹配
+- `users.service.ts` / `users.controller.ts` 新增：
+  - `GET /users/:id` 公开资料：昵称、头像、签名、城市、风格、注册时间 + 公开穿搭数、粉丝数、
+    关注数、是否已关注；**不含手机号、密码哈希、微信/Apple 标识、账号状态**；查看自己时
+    `isFollowing` 恒为 false
+  - `GET /users/:id/outfits` 他人公开穿搭分页（含作者摘要）
+  - `:id` 路由声明在 `profile` 之后，`/users/profile` 不被抢占
+- `packages/shared/src/models.ts` 新增 `UserBrief`、`PublicUserProfileVo`、`PublicOutfitVo`
+
+**新增单测（2 个文件，11 例）**
+
+- `auth/roles.guard.spec.ts`：未声明角色放行、角色不匹配 403、未登录 401、多角色放行、空数组不限制
+- `outfit/outfit-visibility.spec.ts`：`isPublicOutfit` 6 组合矩阵、本人任意状态可读、
+  他人仅公开可读、待审核/被拒/未发布均不可读
+- `apps/api/package.json` 的 `test` 脚本串入上述两个文件
+
+### 修改文件
+
+| 文件 | 变更 |
+|---|---|
+| `packages/shared/src/enums.ts` | 新增 `UserRole`、`isPublicOutfit()` |
+| `packages/shared/src/models.ts` | `User.role`；新增 `UserBrief` / `PublicUserProfileVo` / `PublicOutfitVo` |
+| `apps/api/prisma/schema.prisma` | `User.role` |
+| `apps/api/prisma/migrations/20261208154500_add_user_role/migration.sql` | 新增 |
+| `apps/api/prisma/seed.ts` | 管理员账号 + 清理作用域 |
+| `apps/api/src/auth/roles.decorator.ts` | 新增 |
+| `apps/api/src/auth/roles.guard.ts` | 新增 |
+| `apps/api/src/auth/roles.guard.spec.ts` | 新增 |
+| `apps/api/src/auth/jwt.strategy.ts` | `RequestUser.role`，角色回查数据库 |
+| `apps/api/src/admin/admin.controller.ts` | 挂 `RolesGuard` + `@Roles(ADMIN)` |
+| `apps/api/src/outfit/outfit-visibility.ts` | 新增 |
+| `apps/api/src/outfit/outfit-visibility.spec.ts` | 新增 |
+| `apps/api/src/outfit/outfit.service.ts` | `findOne` 可见性放宽、新增 `findPublicFeed` |
+| `apps/api/src/outfit/outfit.controller.ts` | 新增 `GET /outfit/feed` |
+| `apps/api/src/users/users.service.ts` | 新增公开资料与他人穿搭列表 |
+| `apps/api/src/users/users.controller.ts` | 新增 `GET /users/:id`、`GET /users/:id/outfits` |
+| `apps/api/package.json` | `test` 脚本新增 2 个文件 |
+
+### 验证结果
+
+**编译与类型检查**
+
+| 项 | 结果 |
+|---|---|
+| `npm run build --workspace @dw/shared` | 通过 |
+| `npm run prisma:generate --workspace @dw/api` | 通过（Prisma Client v5.22.0） |
+| `npm run typecheck --workspace @dw/api` | 通过，退出码 0 |
+| `npm run build --workspace @dw/api` | 通过，`dist/src/main.js`、`auth/roles.guard.js`、`outfit/outfit-visibility.js` 均产出 |
+
+**单元测试（`npm run test --workspace @dw/api`）**
+
+| 文件 | 用例 | 通过 | 失败 |
+|---|---|---|---|
+| `version.util.spec.ts` | 5 | 5 | 0 |
+| `upgrade-state-machine.spec.ts` | 6 | 6 | 0 |
+| `device-dto.spec.ts` | 11 | 11 | 0 |
+| `roles.guard.spec.ts` | 6 | 6 | 0 |
+| `outfit-visibility.spec.ts` | 5 | 5 | 0 |
+| 合计 | 33 | 33 | 0 |
+
+**迁移可执行性**
+
+临时库 `%TEMP%\dw-verify\round4.db` 执行 `prisma migrate deploy`，6 个迁移全部成功应用
+（含本轮 `20261208154500_add_user_role`）；随后 `npm run seed` 成功，用户计数 6（含管理员）。
+
+**运行时端到端实测（39 项断言，全部通过）**
+
+以 `PORT=3999`、`JWT_SECRET=verify-secret-round4` 启动服务后用真实 HTTP 请求验证。
+启动日志确认新增路由 `/api/outfit/feed`、`/api/users/:id`、`/api/users/:id/outfits` 均已映射。
+
+| 分组 | 场景 | 结果 |
+|---|---|---|
+| 角色校验 | 未登录 401；普通用户访问 dashboard / users / firmware / 强制解绑 均 403；管理员 200 | 通过 |
+| 角色实时性 | 管理员降权后同一 token 立即 403，恢复角色后重新可用 | 通过 |
+| 社区流 | 返回 3 条公开穿搭、含作者摘要、不含密码哈希、全部为已发布且审核通过 | 通过 |
+| 社区流越权 | 传 `isPublished=false&auditStatus=PENDING` 仍只返回公开内容 | 通过 |
+| 他人详情 | 公开 200（含单品明细）、待审核 404、未发布 404、不存在 404 | 通过 |
+| 本人详情 | 本人读取自己未发布穿搭 200 | 通过 |
+| 写权限未放宽 | 他人删除 / 修改他人穿搭仍 404 | 通过 |
+| 回归 | 个人穿搭列表仍只返回本人 3 条 | 通过 |
+| 博主主页 | 公开资料 200、穿搭数只统计公开（1）、粉丝/关注数、isFollowing、不含手机号与密码哈希 | 通过 |
+| 博主主页 | 查看自己 isFollowing=false；他人穿搭列表只返回公开 1 条；分页生效 | 通过 |
+| 路由顺序 | `/users/profile` 未被 `:id` 抢占；不存在的用户与其穿搭列表均 404 | 通过 |
+| 边界 | 封禁用户主页仍可读公开资料 | 通过 |
+
+### 未完成项
+
+- **登录契约冲突未处理**（原型审查第 5 轮阻塞级）：原型 ⑳ 为「手机号 + 验证码」，
+  后端 `LoginDto` 为「手机号 + 密码」且无发验证码接口。补验证码登录需短信网关方案，
+  属产品与基础设施决策，本轮未臆造接口。
+- **Web 管理端需改用管理员账号登录**：`apps/web-admin` 本轮不可改（任务限定仅 `apps/api`
+  与 `packages/shared`），若仍用普通账号登录，管理端全部接口将返回 403，需前端任务配合。
+  seed 管理员账号为 `13900000000`，密码与其余 seed 用户一致。
+- **角色只有 USER / ADMIN 两档**，无原型 Web-⑨ 画出的细粒度权限矩阵；无审计日志（Web-⑩）。
+- **社区流仅按发布时间倒序**，无推荐排序、无游标分页；原型 ③ AI 穿搭推荐仍无接口。
+- **字段缺口未补**（原型审查第 5 轮第一节）：`Clothing.lastWornAt`、`wearCount` 写入口、
+  `purchaseDate`、转卖价、`Notification.refId`、通知设置、账号注销与绑定、评论点赞等。
+- **设备凭证仍无有效期与吊销入口**（第 3 轮遗留）。
+- **单测仍只覆盖纯函数、DTO 与守卫**，service 层事务逻辑依赖运行时端到端实测。
+- **超时回收仍为惰性触发**；固件包实际下发未做。
+
+### 下轮计划
+
+1. 与产品确认登录方式后补齐：验证码登录接口（需短信网关）或将原型改为密码登录并补注册页
+2. 补 `Clothing.lastWornAt` 与 `wearCount` 递增入口，支撑原型 ⑥⑬⑰㊴ 的「没穿」类统计
+3. 设备凭证增加有效期与吊销入口，鉴权时判定过期
+4. 为 service 层补单测（解绑事务、升级状态流转、公开流过滤）

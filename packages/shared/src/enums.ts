@@ -9,6 +9,12 @@ export enum UserStatus {
   BANNED = 'BANNED',
 }
 
+/** 用户角色：管理端接口鉴权依据，普通用户一律不得访问 /admin/* */
+export enum UserRole {
+  USER = 'USER',
+  ADMIN = 'ADMIN',
+}
+
 /** 性别 */
 export enum Gender {
   MALE = 'MALE',
@@ -72,6 +78,20 @@ export enum AuditStatus {
   PENDING = 'PENDING',
   APPROVED = 'APPROVED',
   REJECTED = 'REJECTED',
+}
+
+/**
+ * 穿搭是否对外公开可见
+ *
+ * 社区流、他人穿搭详情、评论、点赞与收藏统一以本规则为准：
+ * 仅「已发布 + 审核通过」的穿搭对外可见，未发布、待审核、被拒绝一律不可见。
+ * 集中定义避免各模块各写一份判断导致口径漂移。
+ */
+export function isPublicOutfit(o: {
+  isPublished: boolean;
+  auditStatus: AuditStatus | string;
+}): boolean {
+  return o.isPublished === true && o.auditStatus === AuditStatus.APPROVED;
 }
 
 /** 通知类型 */

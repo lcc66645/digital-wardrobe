@@ -10,6 +10,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { UserRole } from '@dw/shared';
 import type {
   AdminClothingVo,
   AdminCommentVo,
@@ -24,6 +25,8 @@ import type { User } from '@prisma/client';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { RequestUser } from '../auth/jwt.strategy';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { Roles } from '../auth/roles.decorator';
+import { RolesGuard } from '../auth/roles.guard';
 import { AdminService } from './admin.service';
 import { AuditOutfitDto } from './dto/audit-outfit.dto';
 import { CreateFirmwareReleaseDto } from './dto/create-firmware-release.dto';
@@ -39,7 +42,9 @@ type AdminSafeUser = Omit<User, 'passwordHash'>;
 
 @ApiTags('admin')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard)
+// 管理端全部接口仅限 ADMIN 角色；普通用户一律 403
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.ADMIN)
 @Controller('admin')
 export class AdminController {
   constructor(private readonly adminService: AdminService) {}

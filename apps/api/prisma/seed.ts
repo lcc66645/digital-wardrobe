@@ -14,6 +14,7 @@ const prisma = new PrismaClient();
 
 // ---- 作用域标识（清理与重建都只认这些）----
 const SEED_PHONES = [
+  '13900000000',
   '13900000001',
   '13900000002',
   '13900000003',
@@ -48,6 +49,21 @@ async function main(): Promise<void> {
 
   // ---------------- 用户 ----------------
   console.log('== 创建用户 ==');
+  // 管理员账号：用于 Web 管理后台登录（/admin/* 仅 ADMIN 角色可访问）
+  const admin = await prisma.user.create({
+    data: {
+      phone: '13900000000',
+      nickname: '平台管理员',
+      passwordHash,
+      gender: 'UNKNOWN',
+      city: '杭州',
+      status: 'ACTIVE',
+      role: 'ADMIN',
+    },
+  });
+  console.log(
+    `管理员账号：${admin.phone}（密码与其余 seed 用户一致，角色 ADMIN）`,
+  );
   const u1 = await prisma.user.create({
     data: {
       phone: '13900000001',

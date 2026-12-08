@@ -26,6 +26,8 @@ model User {
   style        String?
   passwordHash String?
   status       String   @default("ACTIVE") // 取值见 shared: UserStatus
+  // 角色：取值见 shared: UserRole，管理端接口鉴权依据
+  role         String   @default("USER")
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 

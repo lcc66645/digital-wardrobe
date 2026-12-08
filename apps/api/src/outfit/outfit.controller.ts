@@ -12,7 +12,11 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { Outfit as OutfitVo, PaginatedResult } from '@dw/shared';
+import type {
+  Outfit as OutfitVo,
+  PaginatedResult,
+  PublicOutfitVo,
+} from '@dw/shared';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import type { RequestUser } from '../auth/jwt.strategy';
@@ -46,8 +50,23 @@ export class OutfitController {
     return this.outfitService.findAll(current.userId, query);
   }
 
+  /**
+   * 社区流：必须声明在 @Get(':id') 之前，否则 feed 会被当成 id 匹配
+   */
+  @Get('feed')
+  @ApiOperation({
+    summary: '社区流：分页查询全站已发布且审核通过的穿搭（含作者摘要）',
+  })
+  findPublicFeed(
+    @Query() query: QueryOutfitDto,
+  ): Promise<PaginatedResult<PublicOutfitVo>> {
+    return this.outfitService.findPublicFeed(query);
+  }
+
   @Get(':id')
-  @ApiOperation({ summary: '查询穿搭详情（含单品明细）' })
+  @ApiOperation({
+    summary: '查询穿搭详情（含单品明细）；本人任意状态可读，他人仅公开可见',
+  })
   findOne(
     @CurrentUser() current: RequestUser,
     @Param('id') id: string,

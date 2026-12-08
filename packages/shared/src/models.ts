@@ -4,6 +4,7 @@
  */
 import {
   UserStatus,
+  UserRole,
   Gender,
   ClothingStatus,
   ClothingCategory,
@@ -32,8 +33,37 @@ export interface User {
   style: string | null;
   passwordHash: string | null;
   status: UserStatus;
+  /** 角色，管理端接口鉴权依据；默认 USER */
+  role: UserRole;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** 用户简要信息：社区场景下挂在穿搭、评论、关注关系上的作者摘要 */
+export interface UserBrief {
+  id: string;
+  nickname: string;
+  avatar: string | null;
+}
+
+/**
+ * 他人主页公开资料（GET users/:id）
+ * 只暴露社区可见字段，不含手机号、微信/Apple 标识、密码哈希与账号状态
+ */
+export interface PublicUserProfileVo {
+  id: string;
+  nickname: string;
+  avatar: string | null;
+  signature: string | null;
+  city: string | null;
+  style: string | null;
+  createdAt: Date;
+  /** 已发布且审核通过的穿搭数 */
+  outfitCount: number;
+  followerCount: number;
+  followingCount: number;
+  /** 当前登录用户是否已关注该用户；查看自己时恒为 false */
+  isFollowing: boolean;
 }
 
 export interface Clothing {
@@ -87,6 +117,11 @@ export interface Outfit {
   commentCount: number;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** 社区流中的穿搭视图：穿搭字段 + 作者摘要（GET outfit/feed、GET users/:id/outfits） */
+export interface PublicOutfitVo extends Outfit {
+  user: UserBrief;
 }
 
 /** 管理端穿搭视图：在穿搭字段基础上附带作者摘要（昵称/手机号），tags 已解析为数组 */

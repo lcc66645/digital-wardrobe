@@ -4,12 +4,14 @@ import type {
   Clothing as ClothingVo,
   Outfit as OutfitVo,
   PaginatedResult,
+  PublicOutfitVo,
 } from '@dw/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { parseArray, stringifyArray } from '../common/utils/json-field.util';
 import { CreateOutfitDto } from './dto/create-outfit.dto';
 import { UpdateOutfitDto } from './dto/update-outfit.dto';
 import { QueryOutfitDto } from './dto/query-outfit.dto';
+import { canViewOutfit } from './outfit-visibility';
 
 /** 单品明细视图：关联键 + 衣物关键信息 */
 export interface OutfitItemVo {
@@ -94,9 +96,66 @@ export class OutfitService {
     };
   }
 
-  /** 查询穿搭详情（校验归属，含单品明细） */
-  async findOne(userId: string, id: string): Promise<OutfitDetailVo> {
-    await this.getOwned(userId, id);
+  /**
+   * 社区流：分页查询全站「已发布 + 审核通过」的穿搭（含作者摘要）
+   *
+   * 入参中的 isPublished / auditStatus 一律忽略，强制只返回公开内容，
+   * 防止客户端通过查询参数越权拉取未审核或未发布数据。
+   */
+  async findPublicFeed(
+    q: QueryOutfitDto,
+  ): Promise<PaginatedResult<PublicOutfitVo>> {
+    const where: Prisma.OutfitWhereInput = {
+      isPublished: true,
+      auditStatus: 'APPROVED',
+    };
+    if (q.mood) where.mood = q.mood;
+    if (q.startDate || q.endDate) {
+      const dateCond: Prisma.DateTimeFilter = {};
+      if (q.startDate) dateCond.gte = new Date(q.startDate);
+      if (q.endDate) dateCond.lte = new Date(q.endDate);
+      where.date = dateCond;
+    }
+    if (q.keyword) {
+      const kw = q.keyword.trim();
+      where.OR = [{ content: { contains: kw } }, { tags: { contains: kw } }];
+    }
+
+    const [total, rows] = await Promise.all([
+      this.prisma.outfit.count({ where }),
+      this.prisma.outfit.findMany({
+        where,
+        skip: q.skip,
+        take: q.pageSize,
+        // 社区流按发布时间倒序，而非穿搭日期，避免旧穿搭长期置顶
+        orderBy: { createdAt: 'desc' },
+        include: {
+          user: { select: { id: true, nickname: true, avatar: true } },
+        },
+      }),
+    ]);
+
+    return {
+      list: rows.map((r) => {
+        const { user, ...base } = r;
+        return { ...this.toVo(base), user };
+      }),
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+      totalPages: Math.ceil(total / q.pageSize),
+    };
+  }
+
+  /**
+   * 查询穿搭详情（含单品明细）
+   * 本人任意状态可读；他人仅「已发布 + 审核通过」可读，其余统一 404，不暴露存在性
+   */
+  async findOne(viewerId: string, id: string): Promise<OutfitDetailVo> {
+    const outfit = await this.prisma.outfit.findUnique({ where: { id } });
+    if (!outfit || !canViewOutfit(viewerId, outfit)) {
+      throw new NotFoundException('穿搭不存在');
+    }
     return this.buildDetail(this.prisma, id);
   }
 
