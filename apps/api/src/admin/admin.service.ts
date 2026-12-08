@@ -28,6 +28,7 @@ import type {
 } from '@dw/shared';
 import { parseArray, stringifyArray } from '../common/utils/json-field.util';
 import { PrismaService } from '../prisma/prisma.service';
+import { DeviceService } from '../device/device.service';
 import { DeviceUpgradeService } from '../device/device-upgrade.service';
 import { isValidVersion } from '../device/utils/version.util';
 import { AuditOutfitDto } from './dto/audit-outfit.dto';
@@ -45,22 +46,22 @@ type AdminSafeUser = Omit<User, 'passwordHash'>;
 
 /** 附带所属用户摘要的衣物（Prisma include 结果类型） */
 type ClothingWithOwner = Prisma.ClothingGetPayload<{
-  include: { user: { select: { nickname: true; phone: true } } };
+  include: { user: { select: { nickname: true, phone: true } } };
 }>;
 
 /** 附带作者摘要的穿搭（Prisma include 结果类型） */
 type OutfitWithOwner = Prisma.OutfitGetPayload<{
-  include: { user: { select: { nickname: true; phone: true } } };
+  include: { user: { select: { nickname: true, phone: true } } };
 }>;
 
 /** 附带作者摘要的评论（Prisma include 结果类型） */
 type CommentWithOwner = Prisma.CommentGetPayload<{
-  include: { user: { select: { nickname: true; phone: true } } };
+  include: { user: { select: { nickname: true, phone: true } } };
 }>;
 
 /** 附带绑定用户摘要的设备（Prisma include 结果类型） */
 type DeviceWithOwner = Prisma.DeviceGetPayload<{
-  include: { user: { select: { nickname: true; phone: true } } };
+  include: { user: { select: { nickname: true, phone: true } } };
 }>;
 
 /** 本地日期键 yyyy-mm-dd（按运行环境本地时区，不依赖数据库日期函数，跨库一致） */
@@ -76,6 +77,7 @@ export class AdminService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly deviceUpgradeService: DeviceUpgradeService,
+    private readonly deviceService: DeviceService,
   ) {}
 
   /** 数据看板聚合：总览计数 + 近 7 天趋势 + 三类枚举分布 */
@@ -316,17 +318,22 @@ export class AdminService {
   async unbindDevice(id: string): Promise<AdminDeviceVo> {
     const existing = await this.prisma.device.findUnique({
       where: { id },
-      include: { user: { select: { nickname: true, phone: true } } },
     });
     if (!existing) {
       throw new NotFoundException('设备不存在');
     }
 
-    const updated = await this.prisma.device.update({
+    // 与用户侧解绑共用收尾逻辑：清空设备凭证并终止进行中的升级任务，
+    // 避免管理端解绑后旧凭证仍可上报、或任务悬挂导致重新绑定后无法发起升级
+    await this.deviceService.releaseDevice(existing);
+
+    const updated = await this.prisma.device.findUnique({
       where: { id },
-      data: { userId: null, onlineStatus: DeviceOnlineStatus.OFFLINE },
       include: { user: { select: { nickname: true, phone: true } } },
     });
+    if (!updated) {
+      throw new NotFoundException('设备不存在');
+    }
     return this.toAdminDeviceVo(updated);
   }
 
