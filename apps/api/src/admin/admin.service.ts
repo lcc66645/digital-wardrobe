@@ -28,6 +28,7 @@ import type {
 } from '@dw/shared';
 import { parseArray, stringifyArray } from '../common/utils/json-field.util';
 import { PrismaService } from '../prisma/prisma.service';
+import { DeviceUpgradeService } from '../device/device-upgrade.service';
 import { isValidVersion } from '../device/utils/version.util';
 import { AuditOutfitDto } from './dto/audit-outfit.dto';
 import { CreateFirmwareReleaseDto } from './dto/create-firmware-release.dto';
@@ -72,7 +73,10 @@ function dayKey(d: Date): string {
 
 @Injectable()
 export class AdminService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly deviceUpgradeService: DeviceUpgradeService,
+  ) {}
 
   /** 数据看板聚合：总览计数 + 近 7 天趋势 + 三类枚举分布 */
   async getDashboard(): Promise<DashboardVo> {
@@ -389,6 +393,15 @@ export class AdminService {
       data: { isPublished: dto.isPublished },
     });
     return this.toFirmwareVo(updated);
+  }
+
+  /**
+   * 立即回收超时未上报的升级任务
+   * 升级相关读写接口已做惰性回收，此接口供管理端主动触发（如排查卡死设备）
+   */
+  async reapStaleUpgradeTasks(): Promise<{ reapedCount: number }> {
+    const reapedCount = await this.deviceUpgradeService.reapStaleTasks();
+    return { reapedCount };
   }
 
   /** 固件实体转对外视图：changelog 解析为数组 */
